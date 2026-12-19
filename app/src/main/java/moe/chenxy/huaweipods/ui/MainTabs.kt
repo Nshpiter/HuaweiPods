@@ -379,7 +379,7 @@ private fun EarphonesTabShell(
         topBar = {
             if (!isLandscapeDetail) {
                 TopAppBar(
-                    title = mainTitle.ifEmpty { stringResource(R.string.pod_info) },
+                    title = mainTitle.removePrefix("HUAWEI ").ifBlank { stringResource(R.string.pod_info) },
                     largeTitle = mainTitle.ifEmpty { stringResource(R.string.pod_info) },
                     scrollBehavior = scrollBehavior,
                     navigationIcon = {
@@ -497,5 +497,5 @@ private val restartScopeOptions = listOf(
     RestartScope("com.android.settings", R.string.restart_scope_settings),
     RestartScope("com.milink.service", R.string.restart_scope_milink_service),
     RestartScope("com.xiaomi.bluetooth", R.string.restart_scope_mi_bluetooth),
-    RestartScope("com.huawei.smartaudio", R.string.restart_scope_smart_audio),
+    RestartScope("com.huawei.smartaudio", R.string.restart_scope_smart_audio, selectedByDefault = false),
 )

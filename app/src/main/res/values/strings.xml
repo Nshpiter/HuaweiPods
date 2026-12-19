@@ -247,4 +247,8 @@
     <string name="onboarding_ready_group">For help or testing, join QQ group %1$s</string>
     <string name="huawei_equalizer_title">Custom equalizer</string>
     <string name="huawei_equalizer_summary">Reads the current earphone curve before editing</string>
+    <string name="settings_general">General</string>
+    <string name="settings_notifications">Battery island and notifications</string>
+    <string name="settings_controls">Device center and pop-ups</string>
+    <string name="settings_actions">Tap actions</string>
 </resources>

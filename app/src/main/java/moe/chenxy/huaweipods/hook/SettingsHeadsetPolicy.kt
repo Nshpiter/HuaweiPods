@@ -97,9 +97,9 @@ internal fun nativeSettingsAncLevelSiblingIndexes(
     emptyList()
 }
 
-/** 6i 原生二态通透映射已经过真机校正；其他子模式机型使用模块的协议选择器。 */
+/** 6i 和 7i 共用小米的普通/人声增强二态控件。 */
 internal fun usesNativeSettingsTransparencySelector(route: HuaweiDeviceRoute): Boolean =
-    route == HuaweiDeviceRoute.HUAWEI_FREEBUDS6I
+    route == HuaweiDeviceRoute.HUAWEI_FREEBUDS6I || route == HuaweiDeviceRoute.HUAWEI_FREEBUDS7I
 
 /**
  * RecyclerView 的一个 item 可能只是单行设置，也可能承载整组相邻设置。

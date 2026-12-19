@@ -78,7 +78,10 @@ class MainActivity : ComponentActivity() {
             App(
                 initialLaunchDecision = launchDecision,
                 requestedDeviceAddress = requestedDeviceAddress.value,
-                onDeviceSettingsRequestHandled = { requestedDeviceAddress.value = null },
+                onDeviceSettingsRequestHandled = {
+                    requestedDeviceAddress.value = null
+                    intent?.removeExtra("address")
+                },
                 themeMode = themeMode,
                 onThemeModeChange = {
                     themeMode.value = it

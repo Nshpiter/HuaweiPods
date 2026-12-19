@@ -53,6 +53,14 @@ object HuaweiEqualizerCodec {
         return latest
     }
 
+    /** 选择 6i 已有音效时只复用耳机刚回读的原槽位、名称和曲线。 */
+    internal fun saved6iPresetPacket(state: HuaweiEqualizerState, presetId: Int): ByteArray? {
+        if (!state.supported || state.bandCount != BAND_COUNT) return null
+        val preset = state.customPresets.singleOrNull { it.id == presetId } ?: return null
+        val operation = customWriteOperation(HuaweiDeviceRoute.HUAWEI_FREEBUDS6I) ?: return null
+        return buildCustomPacket(preset.gains, preset.name, operation, preset.id)
+    }
+
     fun buildCustomPacket(
         gains: List<Int>,
         presetName: String,

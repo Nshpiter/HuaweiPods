@@ -207,8 +207,9 @@ class SettingsHeadsetPolicyTest {
     }
 
     @Test
-    fun `only FreeBuds 6i reuses the corrected native transparency selector`() {
+    fun `FreeBuds 6i and 7i reuse the native two-state transparency selector`() {
         assertTrue(usesNativeSettingsTransparencySelector(HuaweiDeviceRoute.HUAWEI_FREEBUDS6I))
+        assertTrue(usesNativeSettingsTransparencySelector(HuaweiDeviceRoute.HUAWEI_FREEBUDS7I))
         assertFalse(usesNativeSettingsTransparencySelector(HuaweiDeviceRoute.HUAWEI_FREEBUDS_PRO5))
         assertFalse(usesNativeSettingsTransparencySelector(HuaweiDeviceRoute.HUAWEI_FREEBUDS_PRO3))
     }

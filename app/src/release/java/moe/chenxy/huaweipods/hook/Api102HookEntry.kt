@@ -18,7 +18,7 @@ import java.util.ArrayDeque
  * onPackageLoaded，因此需要从 ActivityThread.currentApplication() 取得宿主 ClassLoader，
  * 再按稳定 ID 原子替换旧句柄并补装新增 Hook。
  */
-class Api102HookEntry : HookEntry() {
+open class Api102HookEntry : HookEntry() {
     private var replacementHandlesById: MutableMap<String, ArrayDeque<XposedInterface.HookHandle>>? = null
     private var remainingOldHandles: MutableSet<XposedInterface.HookHandle>? = null
     private var installedGenerationHandles: MutableList<XposedInterface.HookHandle>? = null

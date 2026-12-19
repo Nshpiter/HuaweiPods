@@ -10,7 +10,6 @@ import android.content.res.Configuration
 import android.os.Bundle
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
-import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -25,6 +24,9 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.compose.LocalLifecycleOwner
+import androidx.lifecycle.repeatOnLifecycle
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Modifier
@@ -39,6 +41,7 @@ import moe.chenxy.huaweipods.pods.HuaweiDeviceRoute
 import moe.chenxy.huaweipods.pods.UNKNOWN_HUAWEI_ANC_SUBMODE
 import moe.chenxy.huaweipods.pods.decodeHuaweiDeviceRouteFromBroadcast
 import moe.chenxy.huaweipods.pods.defaultAncSubMode
+import moe.chenxy.huaweipods.pods.defaultTransparencySubMode
 import moe.chenxy.huaweipods.pods.encodeHuaweiDeviceRouteForBroadcast
 import moe.chenxy.huaweipods.pods.hasChargingCase
 import moe.chenxy.huaweipods.pods.isSupported
@@ -50,6 +53,7 @@ import moe.chenxy.huaweipods.pods.supportsAncSubMode
 import moe.chenxy.huaweipods.pods.supportsDiscreteAncLevels
 import moe.chenxy.huaweipods.pods.supportsLowLatencyControl
 import moe.chenxy.huaweipods.pods.supportsTransparency
+import moe.chenxy.huaweipods.pods.transparencySubModes
 import moe.chenxy.huaweipods.config.ConfigManager
 import moe.chenxy.huaweipods.config.DeviceRoutePrefs
 import moe.chenxy.huaweipods.config.LowLatencyPrefs
@@ -66,6 +70,7 @@ import top.yukonga.miuix.kmp.basic.TextButton
 import top.yukonga.miuix.kmp.overlay.OverlayDialog
 import top.yukonga.miuix.kmp.preference.SwitchPreference
 import top.yukonga.miuix.kmp.theme.ColorSchemeMode
+import top.yukonga.miuix.kmp.theme.MiuixTheme
 
 class PopupActivity : ComponentActivity() {
     override fun attachBaseContext(newBase: Context) {
@@ -192,21 +197,13 @@ private fun PopupContent(
     val terminalClosed = remember { mutableStateOf(false) }
 
     val prefs = remember { context.getSharedPreferences(ConfigManager.PREFS_NAME, Context.MODE_PRIVATE) }
-    val themeMode = remember { prefs.getInt("theme_mode", 0) }
-    val systemDark = isSystemInDarkTheme()
-    val isDarkMode = when (themeMode) {
-        1 -> false
-        2 -> true
-        else -> systemDark
-    }
-
     val batteryParams = remember { mutableStateOf(BatteryParams()) }
     val ancMode = remember { mutableStateOf(NoiseControlMode.UNKNOWN) }
     val ancLevel = remember(target.route) {
         mutableStateOf(target.route.defaultAncSubMode ?: UNKNOWN_HUAWEI_ANC_SUBMODE)
     }
     val hasAncLevel = remember { mutableStateOf(false) }
-    val transparencySubMode = remember { mutableStateOf(-1) }
+    val transparencySubMode = remember(target.route) { mutableStateOf(-1) }
     val lowLatencyEnabled = remember(target.address, target.route) {
         mutableStateOf(
             LowLatencyPrefs.desiredOrNull(
@@ -245,7 +242,7 @@ private fun PopupContent(
                                             hasAncLevel.value = true
                                         }
                                     NoiseControlMode.TRANSPARENCY ->
-                                        if (subMode in popupTransparencySubModes(target.route)) {
+                                        if (subMode in target.route.transparencySubModes) {
                                             transparencySubMode.value = subMode
                                         }
                                     NoiseControlMode.UNKNOWN,
@@ -327,25 +324,26 @@ private fun PopupContent(
         }
     }
 
-    // 界面可见时只高频读取 ANC；完整状态仍每 15 秒刷新，避免电量和图片查询挤占耳机通道。
     LaunchedEffect(Unit) {
         delay(500)
         if (!terminalClosed.value && !showDialog.value) showDialog.value = true
+    }
 
-        var ancRefreshCount = 0
-        while (!terminalClosed.value) {
-            delay(2_500)
-            if (terminalClosed.value) break
-            if (target.route.supportsAncStateReadback) {
-                context.sendBroadcast(Intent(HuaweiPodsAction.ACTION_HUAWEI_ANC_REFRESH).apply {
-                    putPopupTarget(target)
-                    setPackage("com.android.bluetooth")
-                    addFlags(Intent.FLAG_RECEIVER_FOREGROUND)
-                })
-            }
-            ancRefreshCount += 1
-            if (ancRefreshCount % 6 == 0) {
-                context.sendBroadcast(Intent(HuaweiPodsAction.ACTION_REFRESH_STATUS).apply {
+    // 进入后台或关闭弹窗后停止轮询，完整状态刷新已包含降噪状态。
+    val lifecycle = LocalLifecycleOwner.current.lifecycle
+    LaunchedEffect(lifecycle, target, showDialog.value) {
+        if (!showDialog.value) return@LaunchedEffect
+        lifecycle.repeatOnLifecycle(Lifecycle.State.STARTED) {
+            var ancRefreshCount = 0
+            while (!terminalClosed.value) {
+                delay(2_500)
+                if (terminalClosed.value) break
+                val action = when {
+                    ++ancRefreshCount % 6 == 0 -> HuaweiPodsAction.ACTION_REFRESH_STATUS
+                    target.route.supportsAncStateReadback -> HuaweiPodsAction.ACTION_HUAWEI_ANC_REFRESH
+                    else -> continue
+                }
+                context.sendBroadcast(Intent(action).apply {
                     putPopupTarget(target)
                     setPackage("com.android.bluetooth")
                     addFlags(Intent.FLAG_RECEIVER_FOREGROUND)
@@ -375,7 +373,7 @@ private fun PopupContent(
                         }
                     NoiseControlMode.TRANSPARENCY -> {
                         transparencySubMode.value
-                            .takeIf { it in popupTransparencySubModes(route) }
+                            .takeIf { it in route.transparencySubModes }
                     }
                     NoiseControlMode.UNKNOWN,
                     NoiseControlMode.OFF -> null
@@ -396,7 +394,7 @@ private fun PopupContent(
             route.supportsDiscreteAncLevels && ancMode.value == NoiseControlMode.NOISE_CANCELLATION ->
                 level.takeIf(route::supportsAncSubMode) ?: return
             route.supportsTransparency && ancMode.value == NoiseControlMode.TRANSPARENCY ->
-                level.takeIf { it in popupTransparencySubModes(route) } ?: return
+                level.takeIf { it in route.transparencySubModes } ?: return
             else -> return
         }
         if (ancMode.value == NoiseControlMode.TRANSPARENCY) {
@@ -440,18 +438,23 @@ private fun PopupContent(
     } else {
         null
     }
+    val displayedLevel = if (ancMode.value == NoiseControlMode.TRANSPARENCY) {
+        transparencySubMode.value.takeIf { it in deviceRoute.transparencySubModes }
+            ?: deviceRoute.defaultTransparencySubMode ?: 0xFF
+    } else {
+        ancLevel.value
+    }
     val showAnc = deviceRoute.supportsAnc
     val showLowLatency = deviceRoute.supportsLowLatencyControl
 
 
-    val dialogBgColor = if (isDarkMode) Color(0xFF1A1A1A) else Color(0xFFF7F7F7)
     val isLandscape = LocalConfiguration.current.orientation == Configuration.ORIENTATION_LANDSCAPE
 
     Scaffold(containerColor = Color.Transparent) { _ ->
         OverlayDialog(
             title = target.deviceName.ifEmpty { stringResource(R.string.app_name) },
             show = showDialog.value,
-            backgroundColor = dialogBgColor,
+            backgroundColor = MiuixTheme.colorScheme.background,
             onDismissRequest = {
                 showDialog.value = false
             },
@@ -463,13 +466,7 @@ private fun PopupContent(
                 LandscapePopupBody(
                     batteryParams = batteryParams.value,
                     ancMode = ancMode.value,
-                    ancLevel = if (ancMode.value == NoiseControlMode.TRANSPARENCY) {
-                        transparencySubMode.value
-                            .takeIf { it in popupTransparencySubModes(deviceRoute) }
-                            ?: popupDefaultTransparencySubMode(deviceRoute)
-                    } else {
-                        ancLevel.value
-                    },
+                    ancLevel = displayedLevel,
                     onAncModeChange = ::setAncMode,
                     onAncLevelChange = ancLevelChange,
                     deviceRoute = deviceRoute,
@@ -484,13 +481,7 @@ private fun PopupContent(
                 PortraitPopupBody(
                     batteryParams = batteryParams.value,
                     ancMode = ancMode.value,
-                    ancLevel = if (ancMode.value == NoiseControlMode.TRANSPARENCY) {
-                        transparencySubMode.value
-                            .takeIf { it in popupTransparencySubModes(deviceRoute) }
-                            ?: popupDefaultTransparencySubMode(deviceRoute)
-                    } else {
-                        ancLevel.value
-                    },
+                    ancLevel = displayedLevel,
                     onAncModeChange = ::setAncMode,
                     onAncLevelChange = ancLevelChange,
                     deviceRoute = deviceRoute,
@@ -629,7 +620,8 @@ private fun LandscapePopupBody(
         Column(
             modifier = Modifier
                 .weight(0.40f)
-                .fillMaxHeight(),
+                .fillMaxHeight()
+                .verticalScroll(rememberScrollState()),
             verticalArrangement = Arrangement.Center
         ) {
             if (showLowLatency) {
@@ -657,12 +649,6 @@ private fun LandscapePopupBody(
         }
     }
 }
-
-private fun popupTransparencySubModes(route: HuaweiDeviceRoute): Set<Int> =
-    if (route == HuaweiDeviceRoute.HUAWEI_FREEBUDS6I) setOf(0x01, 0x02) else setOf(0x01, 0xFF)
-
-private fun popupDefaultTransparencySubMode(route: HuaweiDeviceRoute): Int =
-    if (route == HuaweiDeviceRoute.HUAWEI_FREEBUDS6I) 0x02 else 0xFF
 
 internal data class PopupDeviceTarget(
     val address: String,

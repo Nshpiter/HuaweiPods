@@ -22,7 +22,9 @@ HyperOS 2 同时存在 Android 14 和 Android 15 版本，应以手机的 Androi
 
 ## 1. 安装 HuaweiPods
 
-从 [GitHub Releases](https://github.com/Nshpiter/HuaweiPods/releases) 下载正式 APK，正常安装后打开 HuaweiPods。1.2.0 及以上版本无需寻找机型专用包。首次安装会显示简短引导，用于检查 LSPosed 服务和两个核心蓝牙作用域；缺少项目时仍可继续，之后再到 LSPosed 补齐。
+从 [GitHub Releases](https://github.com/Nshpiter/HuaweiPods/releases) 或 LSPosed 仓库下载安装正式版，所有机型使用同一个 APK。首次安装会显示简短引导，用于检查 LSPosed 服务和两个核心蓝牙作用域；缺少项目时仍可继续，之后再到 LSPosed 补齐。
+
+从 1.9.5 起，正式版内置实验性 L2HC，仅在小米 HyperOS 4、Android 17、ARM64、4 KB 内存页环境启用。如需使用，请先停用独立 CodecInjector，安装后完整重启手机。已加载 L2HC 的蓝牙和设置进程需要重启才能更新。
 
 ## 2. 启用 LSPosed 作用域
 
@@ -33,8 +35,9 @@ com.android.bluetooth
 com.android.settings
 com.milink.service
 com.xiaomi.bluetooth
-com.huawei.smartaudio
 ```
+
+需要同步 FreeClip 2 空间音频或自定义音效时，可在 LSPosed 中手动勾选华为智慧音频（`com.huawei.smartaudio`），再重新打开智慧音频。HuaweiPods 的“重启作用域”默认不勾选它。
 
 ## 3. 重启并连接耳机
 
@@ -82,6 +85,20 @@ FreeClip、FreeClip 2 和 Eyewear 系列不提供传统主动降噪，看不到�
 
 卡片约 6 秒后自动收起，也可点击“完成”或卡片外区域关闭。连续连接不同设备时会切换到新设备并重新计时；API 102 热重载恢复已有会话时不弹窗。该开关独立于超级岛和耳机常驻通知。
 
+从 1.9.5 起，支持动画的机型会按已确认的配色下载并缓存官方连接动画。已有图片缓存的设备也可能需要补下载一次动画。资源未就绪或播放失败时显示静态图；自定义主图优先。
+
+## 音效与连接偏好
+
+FreeBuds 6i 在融合设备中心可直接选择默认、低音、高音或人声。点“音效”右侧的“自定义”或当前预设名，即可切换已保存的音效。FreeClip 2 在音效栏点“自定义”打开同一菜单。创建和编辑预设请到 HuaweiPods 的耳机详情页。
+
+FreeBuds 6i 的“音质优先”和“双设备连接”在耳机详情页设置。音质优先是耳机的连接偏好，开启后不代表已经切换到 L2HC。
+
+### 切换 AAC 与 L2HC
+
+已在 Redmi K70 移植系统搭配 FreeBuds 6i 上验证切换。将耳机设为当前媒体输出设备，暂停播放，在 HuaweiPods 耳机详情的“蓝牙音频编码”里选择 AAC 或 L2HC。等待页面读回实际编码后，再低音量播放。只有系统与耳机提供其他可选编码时才显示切换入口。
+
+选中 L2HC 后，“L2HC 码率”提供自适应和耳机声明支持的固定档位（320、640、960 kbps 的子集）。如无声或声音异常，请停止播放并切回 AAC。
+
 ## 低时延更新说明
 
 1.9.1 修复模块低时延操作重复建立连接、自动开启与手动关闭相互覆盖的问题，并过滤旧版融合中心退出详情时误触发的关闭请求。若旧版本已把低时延自动保持改为关闭，更新后请在模块中手动开启一次，再正常重连。
@@ -93,7 +110,7 @@ FreeClip、FreeClip 2 和 Eyewear 系列不提供传统主动降噪，看不到�
 按下面顺序排查，通常不需要反复卸载：
 
 1. 确认 LSPosed 中 HuaweiPods 已启用，且 API 版本满足要求；
-2. 核对五个作用域是否全部勾选；未安装华为智慧音频时可忽略对应项；
+2. 核对上面的四个系统作用域是否已勾选；
 3. 在 HuaweiPods 内重启相关作用域；仍无效时再重启手机；
 4. 在系统蓝牙中断开再连接耳机；
 5. 在设备选择页确认当前蓝牙地址绑定的是实际型号；

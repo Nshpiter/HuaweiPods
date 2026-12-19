@@ -2,10 +2,24 @@ package moe.chenxy.huaweipods.ui.components
 
 import androidx.compose.foundation.Canvas as ComposeCanvas
 import androidx.compose.foundation.background
-import androidx.compose.foundation.clickable
+import androidx.compose.foundation.selection.selectable
+import androidx.compose.foundation.selection.selectableGroup
+import androidx.compose.foundation.layout.BoxWithConstraints
+import androidx.compose.foundation.layout.IntrinsicSize
+import androidx.compose.foundation.layout.fillMaxHeight
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.text.rememberTextMeasurer
+import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.semantics.Role
+import moe.chenxy.huaweipods.pods.transparencySubModes
+import top.yukonga.miuix.kmp.basic.TabRow
+import top.yukonga.miuix.kmp.basic.TabRowDefaults
+import top.yukonga.miuix.kmp.preference.SwitchPreference
 import androidx.compose.foundation.gestures.detectDragGestures
 import androidx.compose.foundation.gestures.detectTapGestures
-import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -21,6 +35,8 @@ import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.compositeOver
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
@@ -31,7 +47,6 @@ import androidx.compose.ui.res.stringResource
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.unit.sp
 import moe.chenxy.huaweipods.R
 import moe.chenxy.huaweipods.pods.HuaweiAncLevel
 import moe.chenxy.huaweipods.pods.HuaweiDeviceRoute
@@ -44,8 +59,6 @@ import moe.chenxy.huaweipods.pods.supportsTransparency
 import moe.chenxy.huaweipods.pods.defaultTransparencySubMode
 import top.yukonga.miuix.kmp.basic.Text
 import top.yukonga.miuix.kmp.theme.MiuixTheme
-import top.yukonga.miuix.kmp.utils.SinkFeedback
-import top.yukonga.miuix.kmp.utils.pressable
 import kotlin.math.PI
 import kotlin.math.abs
 import kotlin.math.atan2
@@ -63,7 +76,11 @@ fun AncSwitch(
     huaweiAncLevel: Int = 0,
     onHuaweiAncLevelChange: ((Int) -> Unit)? = null,
 ) {
-    val verticalPadding = if (compact) 8.dp else 16.dp
+    val verticalPadding = when {
+        !deviceRoute.supportsTransparency -> 0.dp
+        compact -> 8.dp
+        else -> 16.dp
+    }
     Column(
         modifier = Modifier
             .fillMaxWidth()
@@ -120,14 +137,14 @@ fun AncSwitch(
             )
         } else if (
             ancStatus == NoiseControlMode.TRANSPARENCY &&
-            deviceRoute != HuaweiDeviceRoute.HUAWEI_FREEBUDS7 &&
+            deviceRoute.transparencySubModes.size > 1 &&
             onHuaweiAncLevelChange != null &&
             deviceRoute.supportsTransparency
         ) {
             val standardValue = deviceRoute.defaultTransparencySubMode ?: 0xFF
             val standard = standardValue to stringResource(R.string.transparency_standard)
             val voice = 0x01 to stringResource(R.string.transparency_voice)
-            val values = if (deviceRoute == HuaweiDeviceRoute.HUAWEI_FREEBUDS_PRO5) {
+            val values = if (0x04 in deviceRoute.transparencySubModes) {
                 listOf(
                     standard,
                     voice,
@@ -165,77 +182,99 @@ private fun HuaweiNoiseControlSelector(
     onModeChange: (NoiseControlMode) -> Unit,
     compact: Boolean,
 ) {
-    Text(
-        text = stringResource(R.string.noise_control_title),
-        fontSize = if (compact) 14.sp else 16.sp,
-        fontWeight = FontWeight.SemiBold,
-        color = MiuixTheme.colorScheme.onBackground,
-        modifier = Modifier.padding(
-            horizontal = if (compact) 10.dp else 14.dp,
-            vertical = if (compact) 2.dp else 4.dp,
+    HuaweiAncSubModeSelector(
+        title = stringResource(R.string.noise_control_title),
+        values = listOf(
+            NoiseControlMode.TRANSPARENCY to stringResource(R.string.transparency_mode),
+            NoiseControlMode.NOISE_CANCELLATION to stringResource(R.string.noise_cancellation_title),
+            NoiseControlMode.OFF to stringResource(R.string.off),
         ),
+        selectedValue = selectedMode,
+        onValueChange = onModeChange,
+        compact = compact,
     )
-    Row(
-        modifier = Modifier
-            .fillMaxWidth()
-            .padding(
-                horizontal = if (compact) 8.dp else 12.dp,
-                vertical = if (compact) 6.dp else 10.dp,
-            ),
-        horizontalArrangement = Arrangement.spacedBy(if (compact) 6.dp else 8.dp),
-    ) {
-        listOf(
-            NoiseControlMode.TRANSPARENCY to R.string.transparency_mode,
-            NoiseControlMode.NOISE_CANCELLATION to R.string.noise_cancellation_title,
-            NoiseControlMode.OFF to R.string.off,
-        ).forEach { (mode, labelRes) ->
-            HuaweiAncChoice(
-                label = stringResource(labelRes),
-                selected = selectedMode == mode,
-                onClick = { onModeChange(mode) },
-                compact = compact,
-                modifier = Modifier.weight(1f),
-            )
-        }
-    }
 }
 
 @Composable
-private fun HuaweiAncSubModeSelector(
+private fun <T> HuaweiAncSubModeSelector(
     title: String,
-    values: List<Pair<Int, String>>,
-    selectedValue: Int,
-    onValueChange: (Int) -> Unit,
+    values: List<Pair<T, String>>,
+    selectedValue: T,
+    onValueChange: (T) -> Unit,
     compact: Boolean,
     modifier: Modifier = Modifier,
 ) {
-    Column(modifier = modifier.fillMaxWidth()) {
+    val inset = if (compact) 12.dp else 16.dp
+    val selected = values.indexOfFirst { it.first == selectedValue }
+    Column(
+        modifier = modifier.fillMaxWidth().padding(horizontal = inset),
+        verticalArrangement = Arrangement.spacedBy(8.dp),
+    ) {
         Text(
             text = title,
-            fontSize = if (compact) 13.sp else 15.sp,
-            fontWeight = FontWeight.Medium,
-            color = MiuixTheme.colorScheme.onBackground,
-            modifier = Modifier.padding(horizontal = if (compact) 10.dp else 14.dp),
+            style = if (compact) MiuixTheme.textStyles.body1 else MiuixTheme.textStyles.headline1,
+            color = MiuixTheme.colorScheme.onSurface,
         )
-        values.chunked(2).forEachIndexed { rowIndex, rowValues ->
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(
-                        start = if (compact) 8.dp else 12.dp,
-                        end = if (compact) 8.dp else 12.dp,
-                        top = if (rowIndex == 0) 4.dp else 6.dp,
+        val measurer = rememberTextMeasurer()
+        val density = LocalDensity.current
+        val textStyle = MiuixTheme.textStyles.body1.copy(fontWeight = FontWeight.Medium)
+        val selectedBackground = MiuixTheme.colorScheme.primary.copy(alpha = 0.15f)
+            .compositeOver(MiuixTheme.colorScheme.surface)
+        val minWidth = with(density) {
+            values.maxOf { measurer.measure(it.second, textStyle).size.width }.toDp() + 44.dp
+        }
+        // 未回读前不预选首项。长文案或大字体改用等高换行选项。
+        BoxWithConstraints(Modifier.fillMaxWidth()) {
+            if (selected >= 0 && maxWidth / values.size >= minWidth && density.fontScale <= 1.2f) {
+                TabRow(
+                    tabs = values.map { it.second },
+                    selectedTabIndex = selected,
+                    onTabSelected = { onValueChange(values[it].first) },
+                    modifier = Modifier.fillMaxWidth().clip(RoundedCornerShape(16.dp)),
+                    colors = TabRowDefaults.tabRowColors(
+                        backgroundColor = MiuixTheme.colorScheme.onSurface.copy(alpha = 0.06f),
+                        selectedBackgroundColor = selectedBackground,
+                        selectedContentColor = MiuixTheme.colorScheme.primary,
+                        contentColor = MiuixTheme.colorScheme.onSurface,
                     ),
-                horizontalArrangement = Arrangement.spacedBy(if (compact) 6.dp else 8.dp),
-            ) {
-                rowValues.forEach { (value, label) ->
-                    HuaweiAncChoice(
-                        label = label,
-                        selected = selectedValue == value,
-                        onClick = { onValueChange(value) },
-                        compact = compact,
-                        modifier = Modifier.weight(1f),
-                    )
+                    height = if (compact) 40.dp else 44.dp,
+                )
+            } else {
+                val columns = when {
+                    maxWidth / values.size >= minWidth -> values.size
+                    values.size == 4 && maxWidth / 2 >= minWidth -> 2
+                    else -> 1
+                }
+                Column(Modifier.selectableGroup(), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                    values.chunked(columns).forEach { row ->
+                        Row(
+                            modifier = Modifier.fillMaxWidth().height(IntrinsicSize.Min),
+                            horizontalArrangement = Arrangement.spacedBy(6.dp),
+                        ) {
+                            row.forEach { (value, label) ->
+                                val chosen = selectedValue == value
+                                Box(
+                                    modifier = Modifier.weight(1f).fillMaxHeight()
+                                        .heightIn(min = if (compact) 40.dp else 44.dp)
+                                        .clip(RoundedCornerShape(16.dp))
+                                        .background(
+                                            if (chosen) selectedBackground
+                                            else MiuixTheme.colorScheme.onSurface.copy(alpha = 0.06f),
+                                        )
+                                        .selectable(chosen, role = Role.RadioButton) { onValueChange(value) }
+                                        .padding(horizontal = 8.dp, vertical = 8.dp),
+                                    contentAlignment = Alignment.Center,
+                                ) {
+                                    Text(
+                                        text = label,
+                                        style = textStyle,
+                                        textAlign = TextAlign.Center,
+                                        color = if (chosen) MiuixTheme.colorScheme.primary else MiuixTheme.colorScheme.onSurface,
+                                    )
+                                }
+                            }
+                        }
+                    }
                 }
             }
         }
@@ -243,84 +282,18 @@ private fun HuaweiAncSubModeSelector(
 }
 
 @Composable
-private fun HuaweiAncChoice(
-    label: String,
-    selected: Boolean,
-    onClick: () -> Unit,
-    compact: Boolean,
-    modifier: Modifier = Modifier,
-) {
-    val interactionSource = remember { MutableInteractionSource() }
-    val primary = MiuixTheme.colorScheme.primary
-    Box(
-        modifier = modifier
-            .background(
-                color = if (selected) {
-                    primary
-                } else {
-                    MiuixTheme.colorScheme.onBackground.copy(alpha = 0.07f)
-                },
-                shape = RoundedCornerShape(if (compact) 9.dp else 11.dp),
-            )
-            .pressable(interactionSource = interactionSource, indication = SinkFeedback())
-            .clickable(interactionSource = interactionSource, indication = null, onClick = onClick)
-            .padding(
-                horizontal = if (compact) 6.dp else 10.dp,
-                vertical = if (compact) 8.dp else 10.dp,
-            ),
-        contentAlignment = Alignment.Center,
-    ) {
-        Text(
-            text = label,
-            fontSize = if (compact) 12.sp else 14.sp,
-            fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Normal,
-            color = if (selected) Color.White else MiuixTheme.colorScheme.onBackground,
-        )
-    }
+private fun HuaweiAncSimpleHeader(enabled: Boolean, onToggle: () -> Unit, compact: Boolean) {
+    SwitchPreference(
+        title = stringResource(R.string.noise_cancellation_title),
+        checked = enabled,
+        insideMargin = PaddingValues(
+            horizontal = if (compact) 12.dp else 16.dp,
+            vertical = if (compact) 8.dp else 16.dp,
+        ),
+        onCheckedChange = { onToggle() },
+    )
 }
 
-@Composable
-private fun HuaweiAncSimpleHeader(
-    enabled: Boolean,
-    onToggle: () -> Unit,
-    compact: Boolean
-) {
-    val interactionSource = remember { MutableInteractionSource() }
-    val primary = MiuixTheme.colorScheme.primary
-    val trackColor = if (enabled) primary else MiuixTheme.colorScheme.onBackground.copy(alpha = 0.16f)
-    val thumbOffset = if (enabled) 22.dp else 2.dp
-
-    Row(
-        modifier = Modifier
-            .fillMaxWidth()
-            .padding(horizontal = if (compact) 10.dp else 14.dp, vertical = if (compact) 2.dp else 4.dp)
-            .pressable(interactionSource = interactionSource, indication = SinkFeedback())
-            .clickable(interactionSource = interactionSource, indication = null, onClick = onToggle),
-        verticalAlignment = Alignment.CenterVertically
-    ) {
-        Text(
-            text = stringResource(R.string.noise_cancellation_title),
-            fontSize = if (compact) 14.sp else 16.sp,
-            fontWeight = FontWeight.SemiBold,
-            color = MiuixTheme.colorScheme.onBackground,
-            modifier = Modifier.weight(1f)
-        )
-        Box(
-            modifier = Modifier
-                .size(width = 46.dp, height = 26.dp)
-                .background(trackColor, RoundedCornerShape(13.dp))
-                .padding(2.dp),
-            contentAlignment = Alignment.CenterStart
-        ) {
-            Box(
-                modifier = Modifier
-                    .padding(start = thumbOffset)
-                    .size(22.dp)
-                    .background(Color.White, RoundedCornerShape(11.dp))
-            )
-        }
-    }
-}
 @Composable
 private fun HuaweiAncLevelDial(
     level: Int,

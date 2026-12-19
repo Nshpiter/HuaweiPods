@@ -248,4 +248,8 @@
     <string name="onboarding_ready_group">需要帮助或参与测试可加入 QQ 群：%1$s</string>
     <string name="huawei_equalizer_title">自定义均衡器</string>
     <string name="huawei_equalizer_summary">编辑前会先读取耳机当前曲线</string>
+    <string name="settings_general">通用</string>
+    <string name="settings_notifications">电量岛与通知</string>
+    <string name="settings_controls">融合中心与弹窗</string>
+    <string name="settings_actions">点击操作</string>
 </resources>

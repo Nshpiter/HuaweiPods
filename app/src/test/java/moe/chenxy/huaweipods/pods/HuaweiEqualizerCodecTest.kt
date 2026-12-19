@@ -26,6 +26,19 @@ class HuaweiEqualizerCodecTest {
     }
 
     @Test
+    fun `6i saved selection preserves the earbud slot and rejects missing presets`() {
+        val state = requireNotNull(HuaweiEqualizerCodec.parseState(hex(FREEBUDS6I_EQ_STATE)))
+        val preset = state.customPresets[1]
+        assertArrayEquals(
+            HuaweiEqualizerCodec.buildCustomPacket(preset.gains, "流行风向", 1, 0x65),
+            HuaweiEqualizerCodec.saved6iPresetPacket(state, 0x65),
+        )
+        assertNull(HuaweiEqualizerCodec.saved6iPresetPacket(state.copy(customPresets = emptyList()), 0x65))
+        assertNull(HuaweiEqualizerCodec.saved6iPresetPacket(state.copy(supported = false), 0x65))
+        assertNull(HuaweiEqualizerCodec.saved6iPresetPacket(state, 0x01))
+    }
+
+    @Test
     fun `builds route-specific verified custom packets`() {
         val gains = listOf(40, 20, 10, 0, 10, 35, 25, 0, 10, 20)
 

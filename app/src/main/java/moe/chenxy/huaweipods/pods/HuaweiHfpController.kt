@@ -363,6 +363,7 @@ object HuaweiHfpController {
                     )
                 }
                 HuaweiPodsAction.ACTION_HUAWEI_EQUALIZER_PRESET_SET -> {
+                    if (sentFromPackage != "com.milink.service") return
                     if (!targetsCurrentSession(receivedIntent, requireAddress = true)) return
                     setHuaweiEqualizerPreset(receivedIntent)
                 }
@@ -384,6 +385,7 @@ object HuaweiHfpController {
                     HuaweiSharedControlHost.handle(
                         currentContext, currentDevice, route, receivedIntent,
                         writeLowLatency = { enabled, complete -> setLowLatency(enabled, complete) },
+                        onEqualizerConfirmed = ::sendHuaweiEqualizerState,
                     ) {
                         isCurrentSession(generation, address, route)
                     }
@@ -1906,36 +1908,37 @@ object HuaweiHfpController {
             HuaweiPodsAction.EXTRA_HUAWEI_EQUALIZER_SELECTED_ID,
             -1,
         )
-        val packet = HuaweiEqualizerCodec.buildBuiltInPresetPacket(requestedRoute, presetId)
-        if (packet == null) {
-            Log.w(TAG, "Huawei equalizer preset ignored: unsupported id=$presetId route=$requestedRoute")
-            return
-        }
         val requestedAddress = currentDevice.address
         val requestedGeneration = sessionGeneration
-        HuaweiL2capAncController.sendRawPacketOnce(
-            context = currentContext,
-            device = currentDevice,
-            route = requestedRoute,
-            packet = packet,
-            description = "built-in-equalizer route=$requestedRoute preset=$presetId",
-        ) { success ->
-            if (!isCurrentSession(requestedGeneration, requestedAddress, requestedRoute)) {
-                return@sendRawPacketOnce
+        fun applyPreset(packet: ByteArray) {
+            HuaweiL2capAncController.sendRawPacket(
+                currentContext, currentDevice, requestedRoute, packet, "equalizer preset=$presetId",
+                keepSocket = true,
+                shouldWrite = { isCurrentSession(requestedGeneration, requestedAddress, requestedRoute) },
+            ) { success ->
+                mainHandler.postDelayed({
+                    if (isCurrentSession(requestedGeneration, requestedAddress, requestedRoute)) {
+                        requestHuaweiEqualizerState(force = true)
+                    }
+                }, if (success) EQUALIZER_CONFIRM_DELAY_MS else 0L)
             }
-            if (!success) {
-                Log.w(
-                    TAG,
-                    "Huawei equalizer preset write failed id=$presetId device=$requestedAddress",
-                )
-                requestHuaweiEqualizerState(force = true)
-                return@sendRawPacketOnce
-            }
-            mainHandler.postDelayed({
-                if (isCurrentSession(requestedGeneration, requestedAddress, requestedRoute)) {
-                    requestHuaweiEqualizerState(force = true)
-                }
-            }, EQUALIZER_CONFIRM_DELAY_MS)
+        }
+        if (presetId !in 0x64..0x66) {
+            HuaweiEqualizerCodec.buildBuiltInPresetPacket(requestedRoute, presetId)?.let(::applyPreset)
+            return
+        }
+        HuaweiL2capAncController.requestRawPacketOnce(
+            currentContext, currentDevice, requestedRoute, HuaweiEqualizerCodec.stateQueryPacket(),
+            description = "6i saved equalizer read",
+            responseWindowMs = 1_500L,
+            responseComplete = { HuaweiEqualizerCodec.parseState(it) != null },
+            keepSocket = true,
+        ) { response ->
+            if (!isCurrentSession(requestedGeneration, requestedAddress, requestedRoute)) return@requestRawPacketOnce
+            val state = HuaweiEqualizerCodec.parseState(response) ?: return@requestRawPacketOnce
+            val packet = HuaweiEqualizerCodec.saved6iPresetPacket(state, presetId)
+            if (packet == null || state.selectedId == presetId) sendHuaweiEqualizerState(state)
+            else applyPreset(packet)
         }
     }
 
@@ -1958,6 +1961,7 @@ object HuaweiHfpController {
             packet = HuaweiEqualizerCodec.stateQueryPacket(),
             description = "equalizer-state-query route=$requestedRoute",
             responseWindowMs = 1_500L,
+            keepSocket = true,
             responseComplete = { HuaweiEqualizerCodec.parseState(it) != null },
             onComplete = { success ->
                 if (!success && isCurrentSession(
@@ -2210,8 +2214,12 @@ object HuaweiHfpController {
             putExtra("address", currentDevice.address)
             putExtra("device_name", deviceName)
         }
+        val codec = if (sessionRoute == HuaweiDeviceRoute.HUAWEI_FREEBUDS6I) {
+            context?.let { currentA2dpCodec(it, currentDevice) }
+        } else null
         sendExternalBroadcast(HuaweiPodsAction.ACTION_PODS_CONNECTED) {
             putExtra("device_name", deviceName)
+            codec?.let { putExtra(HuaweiPodsAction.EXTRA_ACTIVE_CODEC, it) }
         }
         connectedBroadcastSent = true
     }
@@ -2346,6 +2354,7 @@ object HuaweiHfpController {
         val fillState: Intent.() -> Unit = {
             putExtra(HuaweiPodsAction.EXTRA_HUAWEI_EQUALIZER_CONFIRMED, true)
             putExtra(HuaweiPodsAction.EXTRA_HUAWEI_EQUALIZER_SELECTED_ID, state.selectedId)
+            putHuaweiEqualizerCustomPresets(state.customPresets)
         }
         sendAppBroadcast(HuaweiPodsAction.ACTION_HUAWEI_EQUALIZER_CHANGED, fillState)
         sendExternalBroadcast(HuaweiPodsAction.ACTION_HUAWEI_EQUALIZER_CHANGED, fillState)

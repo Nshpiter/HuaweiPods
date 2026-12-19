@@ -46,10 +46,6 @@ class BluetoothUpstreamAncPolicyTest {
             upstreamHuaweiAncStateForMode(HuaweiDeviceRoute.HUAWEI_FREEBUDS5I, 2, off),
         )
         assertEquals(
-            HuaweiAncState(NoiseControlMode.TRANSPARENCY, 0x02),
-            upstreamHuaweiAncStateForMode(HuaweiDeviceRoute.HUAWEI_FREEBUDS6I, 2, off),
-        )
-        assertEquals(
             HuaweiAncState(NoiseControlMode.TRANSPARENCY, 0xFF),
             upstreamHuaweiAncStateForMode(HuaweiDeviceRoute.HUAWEI_FREEBUDS_PRO3, 2, off),
         )
@@ -57,32 +53,16 @@ class BluetoothUpstreamAncPolicyTest {
             HuaweiAncState(NoiseControlMode.TRANSPARENCY, 0x02),
             upstreamHuaweiAncStateForMode(HuaweiDeviceRoute.HUAWEI_FREEBUDS_PRO5, 2, off),
         )
-        assertEquals(
-            HuaweiAncState(NoiseControlMode.TRANSPARENCY, 0xFF),
-            upstreamHuaweiAncStateForMode(HuaweiDeviceRoute.HUAWEI_FREEBUDS7I, 2, off),
-        )
-        assertEquals(
-            HuaweiAncState(NoiseControlMode.TRANSPARENCY, 0x01),
-            upstreamHuaweiAncStateForLevel(HuaweiDeviceRoute.HUAWEI_FREEBUDS6I, "0201", off),
-        )
-        assertEquals(
-            HuaweiAncState(NoiseControlMode.TRANSPARENCY, 0x02),
-            upstreamHuaweiAncStateForLevel(HuaweiDeviceRoute.HUAWEI_FREEBUDS6I, "0200", off),
-        )
-        assertEquals(
-            "0200",
-            upstreamMiuiAncLevel(
-                HuaweiDeviceRoute.HUAWEI_FREEBUDS6I,
-                HuaweiAncState(NoiseControlMode.TRANSPARENCY, 0x02),
-            ),
-        )
-        assertEquals(
-            "0201",
-            upstreamMiuiAncLevel(
-                HuaweiDeviceRoute.HUAWEI_FREEBUDS6I,
-                HuaweiAncState(NoiseControlMode.TRANSPARENCY, 0x01),
-            ),
-        )
+        listOf(HuaweiDeviceRoute.HUAWEI_FREEBUDS6I, HuaweiDeviceRoute.HUAWEI_FREEBUDS7I).forEach { route ->
+            val standard = HuaweiAncState(NoiseControlMode.TRANSPARENCY, 0x02)
+            val voice = HuaweiAncState(NoiseControlMode.TRANSPARENCY, 0x01)
+            assertEquals(standard, upstreamHuaweiAncStateForMode(route, 2, off))
+            assertEquals(voice, upstreamHuaweiAncStateForLevel(route, "0201", standard))
+            assertEquals(standard, upstreamHuaweiAncStateForLevel(route, "0200", voice))
+            assertEquals("0200", upstreamMiuiAncLevel(route, standard))
+            assertEquals("0201", upstreamMiuiAncLevel(route, voice))
+            assertNull(upstreamHuaweiAncStateForLevel(route, "0202", off))
+        }
         assertEquals(
             HuaweiAncState(NoiseControlMode.TRANSPARENCY, 0x04),
             upstreamHuaweiAncStateForLevel(
@@ -96,13 +76,6 @@ class BluetoothUpstreamAncPolicyTest {
             upstreamMiuiAncLevel(
                 HuaweiDeviceRoute.HUAWEI_FREEBUDS_PRO5,
                 HuaweiAncState(NoiseControlMode.TRANSPARENCY, 0x04),
-            ),
-        )
-        assertNull(
-            upstreamHuaweiAncStateForLevel(
-                HuaweiDeviceRoute.HUAWEI_FREEBUDS6I,
-                "0202",
-                off,
             ),
         )
     }
@@ -123,7 +96,7 @@ class BluetoothUpstreamAncPolicyTest {
     }
 
     @Test
-    fun `FreeBuds 5i and 6i MIUI levels preserve the captured protocol values`() {
+    fun `FreeBuds 5i 6i and 7i MIUI levels preserve the protocol values`() {
         val cases = mapOf(
             "0103" to 0x03,
             "0101" to 0x01,
@@ -134,6 +107,7 @@ class BluetoothUpstreamAncPolicyTest {
         listOf(
             HuaweiDeviceRoute.HUAWEI_FREEBUDS5I,
             HuaweiDeviceRoute.HUAWEI_FREEBUDS6I,
+            HuaweiDeviceRoute.HUAWEI_FREEBUDS7I,
         ).forEach { route ->
             cases.forEach { (miuiPayload, huaweiSubMode) ->
                 val state = upstreamHuaweiAncStateForLevel(route, miuiPayload, off)
@@ -149,7 +123,7 @@ class BluetoothUpstreamAncPolicyTest {
     }
 
     @Test
-    fun `Pro 3 and 7i retain their MIUI to Huawei level translation`() {
+    fun `Pro 3 retains its MIUI to Huawei level translation`() {
         val cases = mapOf(
             "0103" to 0x01,
             "0101" to 0x00,
@@ -157,21 +131,13 @@ class BluetoothUpstreamAncPolicyTest {
             "0102" to 0x03,
         )
 
-        listOf(
-            HuaweiDeviceRoute.HUAWEI_FREEBUDS_PRO3,
-            HuaweiDeviceRoute.HUAWEI_FREEBUDS7I,
-        ).forEach { route ->
-            cases.forEach { (miuiPayload, huaweiSubMode) ->
-                val state = upstreamHuaweiAncStateForLevel(route, miuiPayload, off)
-
-                assertEquals(
-                    HuaweiAncState(NoiseControlMode.NOISE_CANCELLATION, huaweiSubMode),
-                    state,
-                )
-                assertEquals(miuiPayload, upstreamMiuiAncLevel(route, state!!))
-            }
-            assertNull(upstreamHuaweiAncStateForLevel(route, "0109", off))
+        val route = HuaweiDeviceRoute.HUAWEI_FREEBUDS_PRO3
+        cases.forEach { (miuiPayload, huaweiSubMode) ->
+            val state = upstreamHuaweiAncStateForLevel(route, miuiPayload, off)
+            assertEquals(HuaweiAncState(NoiseControlMode.NOISE_CANCELLATION, huaweiSubMode), state)
+            assertEquals(miuiPayload, upstreamMiuiAncLevel(route, state!!))
         }
+        assertNull(upstreamHuaweiAncStateForLevel(route, "0109", off))
     }
 
     @Test

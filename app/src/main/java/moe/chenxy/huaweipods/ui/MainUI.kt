@@ -90,6 +90,7 @@ import moe.chenxy.huaweipods.utils.miuiStrongToast.data.HuaweiPodsAction
 import moe.chenxy.huaweipods.utils.miuiStrongToast.data.addHuaweiPodsAction
 import moe.chenxy.huaweipods.utils.miuiStrongToast.data.sendIdentitySharingBroadcast
 import kotlinx.coroutines.Dispatchers
+import moe.chenxy.huaweipods.smartaudio.SmartAudioImageCache
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
@@ -381,9 +382,23 @@ internal fun MainUI(
         object : BroadcastReceiver() {
             override fun onReceive(p0: Context?, p1: Intent?) {
                 val intent = p1 ?: return
-                when (HuaweiPodsAction.canonical(intent.action)) {
+                val action = HuaweiPodsAction.canonical(intent.action)
+                val incomingAddress = intent.getStringExtra("address")
+                // 切换设备时，上一副耳机的电量、降噪和断开通知可能晚于新连接到达。
+                val sessionUpdate = action == HuaweiPodsAction.ACTION_PODS_ANC_CHANGED ||
+                    action == HuaweiPodsAction.ACTION_HUAWEI_ANC_LEVEL_CHANGED ||
+                    action == HuaweiPodsAction.ACTION_PODS_BATTERY_CHANGED ||
+                    action == HuaweiPodsAction.ACTION_PODS_DISCONNECTED ||
+                    (action == HuaweiPodsAction.ACTION_PODS_CONNECTION_STATE_CHANGED &&
+                        intent.getStringExtra("state") in listOf("disconnected", "error"))
+                val connectionUpdate = action == HuaweiPodsAction.ACTION_PODS_CONNECTED ||
+                    action == HuaweiPodsAction.ACTION_PODS_CONNECTION_STATE_CHANGED
+                if (sessionUpdate || connectionUpdate) {
+                    val active = if (sessionUpdate) connectedDeviceAddress else ""
+                    if (!acceptPodSessionUpdate(active, connectingDeviceAddress, incomingAddress)) return
+                }
+                when (action) {
                     HuaweiPodsAction.ACTION_PODS_ANC_CHANGED -> {
-                        connectedDeviceAddress = intent.getStringExtra("address") ?: connectedDeviceAddress
                         val route = currentDeviceRoute()
                         val reportedMode = NoiseControlMode.fromBroadcastStatus(
                             intent.getIntExtra("status", NoiseControlMode.UNKNOWN.broadcastStatus),
@@ -427,13 +442,13 @@ internal fun MainUI(
                     }
 
                     HuaweiPodsAction.ACTION_PODS_BATTERY_CHANGED -> {
-                        connectedDeviceAddress = intent.getStringExtra("address") ?: connectedDeviceAddress
                         intent.parcelableBatteryStatus()?.let { batteryParams.value = it }
                     }
 
                     HuaweiPodsAction.ACTION_PODS_CONNECTED -> {
                         val deviceName = intent.getStringExtra("device_name")
-                        val shouldOpenEarphones = connectingDeviceAddress != null || !hasAppliedDefaultTab
+                        val requestedConnection = connectingDeviceAddress != null
+                        val shouldOpenEarphones = requestedConnection || !hasAppliedDefaultTab
                         val previousAddress = connectedDeviceAddress
                         val previousRoute = currentDeviceRoute()
                         connectedDeviceAddress = resolvedConnectedAddress(
@@ -450,6 +465,9 @@ internal fun MainUI(
                             !previousAddress.equals(connectedDeviceAddress, ignoreCase = true) ||
                             previousRoute != route
                         ) {
+                            if (!requestedConnection && previousAddress.isNotBlank()) {
+                                batteryParams.value = BatteryParams()
+                            }
                             ancMode.value = NoiseControlMode.UNKNOWN
                             huaweiAncLevel.value = route.defaultAncSubMode
                                 ?: UNKNOWN_HUAWEI_ANC_SUBMODE
@@ -488,7 +506,6 @@ internal fun MainUI(
                             huaweiTransparencySubMode.value = -1
                             hookConnected.value = false
                         } else if (hookConnectionState == "connecting") {
-                            val incomingAddress = intent.getStringExtra("address")
                             if (!incomingAddress.isNullOrBlank() &&
                                 !incomingAddress.equals(connectedDeviceAddress, ignoreCase = true)
                             ) {
@@ -717,14 +734,11 @@ internal fun MainUI(
         onSelectedTabChange(MainTab.Earphones)
     }
 
-    fun onDeviceSelected(device: BluetoothDevice, route: HuaweiDeviceRoute) {
-        DeviceRoutePrefs.bind(
-            prefs = prefs,
-            service = xposedService,
-            address = device.address,
-            route = route,
-        )
+    fun connectDevice(device: BluetoothDevice, route: HuaweiDeviceRoute) {
         connectingDeviceAddress = device.address
+        if (!device.address.equals(connectedDeviceAddress, ignoreCase = true)) {
+            batteryParams.value = BatteryParams()
+        }
         ancMode.value = NoiseControlMode.UNKNOWN
         huaweiAncLevel.value = route.defaultAncSubMode
             ?: UNKNOWN_HUAWEI_ANC_SUBMODE
@@ -793,14 +807,12 @@ internal fun MainUI(
                 DeviceRoutePrefs.resolve(prefs, it.address, it.name ?: it.alias.orEmpty())
             }.getOrNull()
         }
-        if (device != null && route?.isSupported == true) {
-            if (hookConnected.value && address.equals(connectedDeviceAddress, ignoreCase = true)) {
+        when {
+            device == null || route?.isSupported != true -> showDevicePicker = true
+            address.equals(connectingDeviceAddress, ignoreCase = true) -> showDevicePicker = true
+            hookConnected.value && address.equals(connectedDeviceAddress, ignoreCase = true) ->
                 onConnectedDeviceClick()
-            } else {
-                onDeviceSelected(device, route)
-            }
-        } else {
-            showDevicePicker = true
+            else -> connectDevice(device, route)
         }
         onDeviceSettingsRequestHandled()
     }
@@ -1015,7 +1027,10 @@ internal fun MainUI(
                 connectedDeviceAddress = connectedDeviceAddress,
                 connectingDeviceAddress = connectingDeviceAddress,
                 showConnectErrorDialog = showConnectErrorDialog,
-                onDeviceSelected = { device, route -> onDeviceSelected(device, route) },
+                onDeviceSelected = { device, route ->
+                    DeviceRoutePrefs.bind(prefs, xposedService, device.address, route)
+                    connectDevice(device, route)
+                },
                 onRestoreAutomatic = ::restoreAutomaticModel,
                 onConnectedDeviceClick = { onConnectedDeviceClick() },
                 onDismissConnectError = { showConnectErrorDialog = false },
@@ -1183,6 +1198,10 @@ internal fun MainUI(
                             bottomPopupEnabled.value = it
                             ConfigManager.updateBottomPopupEnabled(prefs, xposedService, it)
                             broadcastConfigChanged(context, "com.android.bluetooth")
+                            if (it) coroutineScope.launch(Dispatchers.IO) {
+                                runCatching { SmartAudioImageCache.resumePending(context.applicationContext) }
+                                    .onFailure { error -> Log.w("HuaweiPods-animation", "Unable to prepare official animations", error) }
+                            }
                         },
                         notificationClickAction = notificationClickAction,
                         onNotificationClickActionChange = {
@@ -1423,6 +1442,11 @@ private fun readBluetoothState(context: Context): BluetoothSummary {
             bondedCount = adapter?.bondedDevices?.size ?: 0,
         )
     }.getOrDefault(BluetoothSummary(enabled = false, bondedCount = 0))
+}
+
+internal fun acceptPodSessionUpdate(connected: String, connecting: String?, incoming: String?): Boolean {
+    val expected = connecting?.takeIf { it.isNotBlank() } ?: connected
+    return expected.isBlank() || incoming.isNullOrBlank() || expected.equals(incoming, ignoreCase = true)
 }
 
 private fun resolvedConnectedAddress(vararg candidates: String?): String {

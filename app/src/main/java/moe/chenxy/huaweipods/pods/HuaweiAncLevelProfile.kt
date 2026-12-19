@@ -11,7 +11,7 @@ internal data class HuaweiAncLevelOption(
 
 /**
  * FreeBuds 5i / 6i 实机抓包与官方控件实现共同确认：智慧动态=3、轻度=1、均衡=0、深度=2。
- * MIUI 菜单恰好使用相同的四个值，因此这里不能复用 Pro 3/7i 的既有映射。
+ * 7i 逐档对照智慧音频也符合此顺序，与 Pro 3 的编码不同。
  */
 private val freeBuds6iAncOptions = listOf(
     HuaweiAncLevelOption(HuaweiAncLevel.ADAPTIVE, protocolValue = 0x03, miuiValue = 0x03),
@@ -20,7 +20,7 @@ private val freeBuds6iAncOptions = listOf(
     HuaweiAncLevelOption(HuaweiAncLevel.DEEP, protocolValue = 0x02, miuiValue = 0x02),
 )
 
-private val pro3AndFreeBuds7iAncOptions = listOf(
+private val freeBudsPro3AncOptions = listOf(
     HuaweiAncLevelOption(HuaweiAncLevel.ADAPTIVE, protocolValue = 0x01, miuiValue = 0x03),
     HuaweiAncLevelOption(HuaweiAncLevel.LIGHT, protocolValue = 0x00, miuiValue = 0x01),
     HuaweiAncLevelOption(HuaweiAncLevel.BALANCED, protocolValue = 0x02, miuiValue = 0x00),
@@ -62,10 +62,9 @@ internal val HuaweiDeviceRoute.ancLevelOptions: List<HuaweiAncLevelOption>
         HuaweiDeviceRoute.HUAWEI_FREEBUDS5I,
         HuaweiDeviceRoute.HUAWEI_FREEBUDS_PRO2,
         HuaweiDeviceRoute.HUAWEI_FREEBUDS6I,
-        -> freeBuds6iAncOptions
-        HuaweiDeviceRoute.HUAWEI_FREEBUDS_PRO3,
         HuaweiDeviceRoute.HUAWEI_FREEBUDS7I,
-        -> pro3AndFreeBuds7iAncOptions
+        -> freeBuds6iAncOptions
+        HuaweiDeviceRoute.HUAWEI_FREEBUDS_PRO3 -> freeBudsPro3AncOptions
         HuaweiDeviceRoute.HUAWEI_FREEBUDS_PRO5 -> freeBudsPro5AncOptions
         else -> emptyList()
     }
@@ -95,10 +94,10 @@ internal fun HuaweiDeviceRoute.supportsAncSubMode(value: Int): Boolean =
 internal val HuaweiDeviceRoute.transparencySubModes: Set<Int>
     get() = when (this) {
         HuaweiDeviceRoute.HUAWEI_FREEBUDS_PRO2,
-        HuaweiDeviceRoute.HUAWEI_FREEBUDS6I -> setOf(0x01, 0x02)
+        HuaweiDeviceRoute.HUAWEI_FREEBUDS6I,
+        HuaweiDeviceRoute.HUAWEI_FREEBUDS7I -> setOf(0x01, 0x02)
         HuaweiDeviceRoute.HUAWEI_FREEBUDS_PRO5 -> setOf(0x01, 0x02, 0x04)
         HuaweiDeviceRoute.HUAWEI_FREEBUDS_PRO3 -> setOf(0xFF, 0x01)
-        HuaweiDeviceRoute.HUAWEI_FREEBUDS7I -> setOf(0xFF)
         HuaweiDeviceRoute.HUAWEI_FREEBUDS7 -> setOf(0x02)
         else -> emptySet()
     }
@@ -107,11 +106,10 @@ internal val HuaweiDeviceRoute.defaultTransparencySubMode: Int?
     get() = when (this) {
         HuaweiDeviceRoute.HUAWEI_FREEBUDS_PRO2,
         HuaweiDeviceRoute.HUAWEI_FREEBUDS6I,
+        HuaweiDeviceRoute.HUAWEI_FREEBUDS7I,
         HuaweiDeviceRoute.HUAWEI_FREEBUDS_PRO5,
         -> 0x02
-        HuaweiDeviceRoute.HUAWEI_FREEBUDS_PRO3,
-        HuaweiDeviceRoute.HUAWEI_FREEBUDS7I,
-        -> 0xFF
+        HuaweiDeviceRoute.HUAWEI_FREEBUDS_PRO3 -> 0xFF
         else -> transparencySubModes.firstOrNull()
     }
 

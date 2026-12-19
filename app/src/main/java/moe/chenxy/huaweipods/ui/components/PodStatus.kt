@@ -5,7 +5,6 @@ import android.content.res.Configuration
 import android.graphics.drawable.BitmapDrawable
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
-import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -17,12 +16,10 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.painter.BitmapPainter
 import androidx.compose.ui.graphics.painter.Painter
@@ -32,11 +29,12 @@ import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.unit.sp
 import moe.chenxy.huaweipods.R
 import moe.chenxy.huaweipods.utils.miuiStrongToast.data.BatteryParams
 import moe.chenxy.huaweipods.utils.miuiStrongToast.data.PodParams
+import androidx.compose.ui.text.style.TextAlign
 import top.yukonga.miuix.kmp.basic.Text
+import top.yukonga.miuix.kmp.theme.MiuixTheme
 
 @Composable
 fun PodStatus(
@@ -45,7 +43,7 @@ fun PodStatus(
     compact: Boolean = false,
     showCase: Boolean = true
 ) {
-    val dividerColor = if (isSystemInDarkTheme()) Color(0xFF333333) else Color(0xFFEEEEEE)
+    val dividerColor = MiuixTheme.colorScheme.onSurface.copy(alpha = 0.1f)
     val dividerHeight = if (compact) 40.dp else 56.dp
 
     Row(
@@ -97,43 +95,32 @@ private fun BatteryColumn(
     val isConnected = pod != null && pod.isConnected
     val level = pod?.battery ?: 0
 
-    var lastKnownLevel by remember { mutableIntStateOf(100) }
-    if (level > 0) {
-        lastKnownLevel = level
-    }
-
     val displayLevel = if (isConnected) "$level%" else "-"
-    val iconLevel = if (isConnected) level else lastKnownLevel
-
-    // Pad short labels (左/右) to match width of longest label (耳机盒) using ideographic spaces
-    val paddedLabel = if (label.length < 3) label.padEnd(3, '\u3000') else label
-
-    Box(
-        modifier = modifier,
-        contentAlignment = Alignment.Center
+    Column(
+        modifier = modifier.padding(vertical = if (compact) 2.dp else 4.dp),
+        horizontalAlignment = Alignment.CenterHorizontally,
     ) {
-        Column(
-            horizontalAlignment = Alignment.Start,
-            modifier = Modifier.padding(vertical = if (compact) 2.dp else 4.dp)
-        ) {
-            Text(
-                text = paddedLabel,
-                fontSize = 16.sp,
-                fontWeight = FontWeight.Bold
-            )
-            Spacer(modifier = Modifier.height(4.dp))
-            Text(
-                text = displayLevel,
-                fontSize = 13.sp,
-                color = Color.Gray
-            )
+        Text(
+            text = label,
+            style = MiuixTheme.textStyles.body2,
+            color = MiuixTheme.colorScheme.onSurfaceVariantSummary,
+            textAlign = TextAlign.Center,
+        )
+        Spacer(Modifier.height(4.dp))
+        Text(
+            text = displayLevel,
+            style = MiuixTheme.textStyles.headline1,
+            color = MiuixTheme.colorScheme.onSurface,
+            fontWeight = FontWeight.Medium,
+        )
+        if (isConnected) {
             Image(
-                painter = themedPainterResource(
-                    getBatteryIconRes(iconLevel, if (isConnected) pod.isCharging else false)
-                ),
-                contentDescription = "$label $displayLevel",
-                modifier = Modifier.size(24.dp)
+                painter = themedPainterResource(getBatteryIconRes(level, pod.isCharging)),
+                contentDescription = null,
+                modifier = Modifier.size(24.dp),
             )
+        } else {
+            Spacer(Modifier.size(24.dp))
         }
     }
 }

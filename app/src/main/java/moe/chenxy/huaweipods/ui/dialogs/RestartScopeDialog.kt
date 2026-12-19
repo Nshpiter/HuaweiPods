@@ -36,6 +36,7 @@ import top.yukonga.miuix.kmp.theme.MiuixTheme
 data class RestartScope(
     val packageName: String,
     @StringRes val labelRes: Int,
+    val selectedByDefault: Boolean = true,
 )
 
 @Composable
@@ -47,7 +48,7 @@ fun RestartScopeDialog(
     onConfirm: (List<String>) -> Unit,
 ) {
     var selectedPackages by remember(show, scopes) {
-        mutableStateOf(scopes.map { it.packageName }.toSet())
+        mutableStateOf(scopes.filter { it.selectedByDefault }.map { it.packageName }.toSet())
     }
 
     OverlayDialog(

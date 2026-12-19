@@ -126,7 +126,8 @@ internal object SmartAudioImageCache {
         if (earphone.cloudModelId != identity.modelId || earphone.cloudSubModelId != identity.subModelId) {
             return false
         }
-        return earphone.cloudImagePath(PodImageResource.BOX)?.let(::File)?.isFile == true
+        val imageReady = earphone.cloudImagePath(PodImageResource.BOX)?.let(::File)?.isFile == true
+        return imageReady && (!wantsAnimations(context) || OfficialPodAnimationCache.isReady(context, identity))
     }
 
     internal fun downloadAndInstall(context: Context, identity: SmartAudioResourceIdentity) {
@@ -158,9 +159,15 @@ internal object SmartAudioImageCache {
                 ),
             ) { "官方资源包大小与配置不符" }
             throwIfInterrupted()
-            val extracted = OfficialSmartAudioArchive.extract(archive, File(staging, "images"))
+            val includeAnimations = wantsAnimations(context)
+            val extracted = OfficialSmartAudioArchive.extract(
+                archive, File(staging, "images"), includeAnimations = includeAnimations,
+            )
             listOfNotNull(extracted.box, extracted.left, extracted.right).forEach(::requireDecodablePng)
             normalizeSparseTransparentBox(extracted.box)
+            if (includeAnimations) runCatching {
+                OfficialPodAnimationCache.install(context, identity, extracted.animations)
+            }.onFailure { Log.w(TAG, "Official animation install failed model=${identity.modelId}", it) }
             installImages(context, identity, extracted)
         } finally {
             staging.deleteRecursively()
@@ -220,6 +227,10 @@ internal object SmartAudioImageCache {
             subModelId = identity.subModelId,
         )
     }
+
+    private fun wantsAnimations(context: Context): Boolean = context
+        .getSharedPreferences(ConfigManager.PREFS_NAME, Context.MODE_PRIVATE)
+        .getBoolean(ConfigManager.PREF_KEY_BOTTOM_POPUP_ENABLED, false)
 
     /**
      * 华为部分眼镜主图是大方图中间的一条窄内容；只对这种极端透明留白做裁边，

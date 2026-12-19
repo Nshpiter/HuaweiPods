@@ -29,8 +29,28 @@ jobs:
       - name: Grant execute permission
         run: chmod +x gradlew
 
-      - name: Verify and build release APK
-        run: ./gradlew :app:testDebugUnitTest :app:lintDebug :app:assembleRelease
+      - name: Verify app
+        run: ./gradlew :app:testDebugUnitTest :app:lintDebug
+
+      - name: Build release APK with L2HC
+        run: |
+          set -euo pipefail
+          WORK="$RUNNER_TEMP/l2hc"
+          NDK="$ANDROID_HOME/ndk/27.0.12077973"
+          if [ ! -d "$NDK" ]; then
+            sdkmanager "ndk;27.0.12077973"
+          fi
+          curl -fsSL --retry 3 --retry-all-errors --max-time 120 -o "$RUNNER_TEMP/injector.zip" \
+            "https://codeload.github.com/LostMyMind/CodecInjectorL2HC/zip/557078fcd2d12ded751b5ed7c1a02b52a785fb00"
+          curl -fsSL --retry 3 --retry-all-errors --max-time 120 -o "$RUNNER_TEMP/encoder.zip" \
+            "https://codeload.github.com/LostMyMind/l2hc-android-cleanroom/zip/0f79e6a105c1018a8b03587c85ab3a97442ef2f9"
+          cmake -G Ninja -S tools/l2hc -B "$WORK" \
+            -DCMAKE_TOOLCHAIN_FILE="$NDK/build/cmake/android.toolchain.cmake" \
+            -DCMAKE_BUILD_TYPE=Release -DANDROID_ABI=arm64-v8a -DANDROID_PLATFORM=android-34 \
+            -DANDROID_STL=c++_static -DL2HC_ARCHIVE="$RUNNER_TEMP/injector.zip" \
+            -DL2HC_CLEANROOM="$RUNNER_TEMP/encoder.zip"
+          cmake --build "$WORK" -j 2
+          ./gradlew -I tools/l2hc/pilot.gradle "-Pl2hcBuild=$WORK" :app:assembleRelease
 
       - name: Sign release APK
         id: sign
@@ -41,11 +61,9 @@ jobs:
           KEY_PASSWORD: ${{ secrets.KEY_PASSWORD }}
         run: |
           set -e
-          UNSIGNED_APK=$(find app/build/outputs/apk/release -maxdepth 2 -name '*.apk' | head -1)
-          if [ -z "$UNSIGNED_APK" ]; then
-            echo "No release APK found." >&2
-            exit 1
-          fi
+          UNSIGNED_APK="$RUNNER_TEMP/l2hc/out/app/outputs/apk/release/app-release-unsigned.apk"
+          unzip -t "$UNSIGNED_APK" lib/arm64-v8a/libhp_l2hc.so lib/arm64-v8a/libl2hcV2.so
+          unzip -p "$UNSIGNED_APK" META-INF/xposed/java_init.list | grep -Fx 'io.github.wxxsfxyzm.codecinjector.core.PortRuntime'
 
           VERSION_NAME=$(grep -oP 'versionName\s*=\s*"\K[^"]+' app/build.gradle.kts || echo "unversioned")
           VERSION_CODE=$(grep -oP 'versionCode\s*=\s*\K[0-9]+' app/build.gradle.kts || echo "0")
@@ -69,14 +87,16 @@ jobs:
             umask 077
             trap 'rm -f /tmp/huaweipods-release.jks' EXIT
             echo "$SIGNING_KEY" | base64 -d > /tmp/huaweipods-release.jks
-            "${BUILD_TOOLS}zipalign" -f 4 "$UNSIGNED_APK" "./$OUT_NAME"
+            "${BUILD_TOOLS}zipalign" -f -P 16 4 "$UNSIGNED_APK" "./$OUT_NAME"
             "${BUILD_TOOLS}apksigner" sign \
               --ks /tmp/huaweipods-release.jks \
               --ks-key-alias "$KEY_ALIAS" \
-              --ks-pass "pass:$KEYSTORE_PASSWORD" \
-              --key-pass "pass:$KEY_PASSWORD" \
-              "./$OUT_NAME"
+              --ks-pass env:KEYSTORE_PASSWORD \
+              --key-pass env:KEY_PASSWORD \
+              --v4-signing-enabled false "./$OUT_NAME"
             "${BUILD_TOOLS}apksigner" verify --verbose "./$OUT_NAME"
+            "${BUILD_TOOLS}aapt2" dump badging "./$OUT_NAME" | grep -F \
+              "package: name='moe.chenxy.huaweipods' versionCode='$VERSION_CODE' versionName='$VERSION_NAME'"
             echo "signed=true" >> "$GITHUB_OUTPUT"
           else
             OUT_NAME="HuaweiPods-${VERSION_NAME}-ci.apk"
@@ -108,6 +128,7 @@ jobs:
         with:
           token: ${{ github.token }}
           artifacts: "./${{ steps.sign.outputs.apk }}"
+          artifactErrorsFailBuild: true
           name: ${{ steps.sign.outputs.version_name }}
           bodyFile: ${{ steps.sign.outputs.release_notes }}
           makeLatest: true

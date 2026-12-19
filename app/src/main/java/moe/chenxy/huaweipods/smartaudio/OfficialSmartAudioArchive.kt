@@ -14,6 +14,7 @@ internal data class ExtractedSmartAudioImages(
     val box: File,
     val left: File?,
     val right: File?,
+    val animations: Map<String, File> = emptyMap(),
 )
 
 /** 只从经校验的官方 ZIP 中提取已知名称 PNG，不展开任意路径。 */
@@ -23,6 +24,17 @@ internal object OfficialSmartAudioArchive {
     private const val MAX_PNG_BYTES = 16L * 1024L * 1024L
     private const val MAX_PNG_DIMENSION = 4_096
     private const val MAX_PNG_PIXELS = 16_777_216L
+    private const val MAX_VIDEO_BYTES = 12L * 1024L * 1024L
+
+    internal val animationNames = mapOf(
+        "opening" to listOf("ear_detect_overlap.mp4"),
+        "loop" to listOf("ear_connected_success_overlap_repeat.mp4"),
+        "opening_dark" to listOf("ear_detect_overlap_dark.mp4"),
+        "loop_dark" to listOf(
+            "ear_connected_success_overlap_dark_repeat.mp4",
+            "ear_connected_success_overlap_repeat_dark.mp4",
+        ),
+    )
 
     private val pngSignature = byteArrayOf(
         0x89.toByte(), 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A,
@@ -48,7 +60,11 @@ internal object OfficialSmartAudioArchive {
         "right_ear_icon.png",
     )
 
-    fun extract(archiveFile: File, outputDirectory: File): ExtractedSmartAudioImages {
+    fun extract(
+        archiveFile: File,
+        outputDirectory: File,
+        includeAnimations: Boolean = false,
+    ): ExtractedSmartAudioImages {
         require(archiveFile.isFile && archiveFile.length() > 0L) { "官方资源包为空" }
         require(archiveFile.length() <= OfficialSmartAudioResource.MAX_ARCHIVE_BYTES) {
             "官方资源包超过大小上限"
@@ -91,6 +107,19 @@ internal object OfficialSmartAudioArchive {
                 right = sidePair?.second?.let {
                     extractPng(archive, it, File(outputDirectory, "right.png"))
                 },
+                animations = if (includeAnimations) animationNames.mapNotNull { (key, names) ->
+                    val entry = selectEntry(entries, names) ?: return@mapNotNull null
+                    // 动画为可选资源，损坏视频不影响原有静态图片。
+                    runCatching {
+                        require(entry.size in 16..MAX_VIDEO_BYTES)
+                        val bytes = archive.getInputStream(entry).use { it.readLimited(MAX_VIDEO_BYTES) }
+                        require(bytes.size.toLong() == entry.size)
+                        require(bytes.copyOfRange(4, 8).contentEquals("ftyp".toByteArray(Charsets.US_ASCII)))
+                        val file = File(outputDirectory, "$key.mp4")
+                        file.writeBytes(bytes)
+                        key to file
+                    }.getOrNull()
+                }.toMap() else emptyMap(),
             )
         }
     }

@@ -1,0 +1,600 @@
+diff --git a/codec-l2hc/src/main/cpp/l2hc_codec_state.cpp b/codec-l2hc/src/main/cpp/l2hc_codec_state.cpp
+--- a/codec-l2hc/src/main/cpp/l2hc_codec_state.cpp
++++ b/codec-l2hc/src/main/cpp/l2hc_codec_state.cpp
+@@ -46,33 +46,14 @@
+ bool init_codec(void* object) {
+     uint8_t capability[kInfoSize];
+     make_capability(capability);
+-    set_audio(object, kLocal, kRate48k | kRate96k);
++    set_audio(object, kLocal, kRate96k);
+     set_info(field(object, kOta), capability, kInfoSize);
+     return true;
+ }
+ 
+-// 把耳机 CIE 的单热 rate 掩码翻译成栈侧 BluetoothCodecConfig 采样率位，
+-// 只登记编码器真正支持的 4 档；192k/32k 等不支持值自然被排除。
+-static uint32_t stack_rates_from_peer(const uint8_t* peer) {
+-    Info info;
+-    if (!peer || !parse(peer, &info)) return kRate48k;
+-    uint32_t rates = 0;
+-    const uint32_t hz = rate_from_mask(info.rate_mask);
+-    if (hz == 44100) rates = kRate44100;
+-    else if (hz == 48000) rates = kRate48k;
+-    else if (hz == 88200) rates = kRate88200;
+-    else if (hz == 96000) rates = kRate96k;
+-    // 多位置位时按实际声明逐位登记（正常单热只有一位）。
+-    if (info.rate_mask & kRate44100Mask) rates |= kRate44100;
+-    if (info.rate_mask & kRate48kMask) rates |= kRate48k;
+-    if (info.rate_mask & kRate88200Mask) rates |= kRate88200;
+-    if (info.rate_mask & kRate96kMask) rates |= kRate96k;
+-    return rates ? rates : kRate48k;
+-}
+-
+-bool set_peer_capability(void* object, const uint8_t* peer) {
+-    if (!supports_profile(peer)) return false;
+-    uint32_t rates = stack_rates_from_peer(peer);
++bool set_peer_capability(void* object, const uint8_t* peer) {
++    if (!supports_profile(peer)) return false;
++    constexpr uint32_t rates = kRate96k;
+     set_audio(object, kLocal, rates);
+     set_audio(object, kSelectable, rates);
+     set_info(field(object, kPeerCapability), peer, kInfoSize);
+@@ -100,14 +81,7 @@
+ 
+     Info chosen;
+     if (!parse(config, &chosen)) return kUnsupported;
+-    // 音频字段的 rates 用栈的编码；CIE 里带的是华为单热掩码。
+-    // 把选中的 CIE rate 翻译成字段值。
+-    uint32_t rates = 0;
+-    if (chosen.rate_mask & kRate44100Mask) rates |= kRate44100;
+-    if (chosen.rate_mask & kRate48kMask) rates |= kRate48k;
+-    if (chosen.rate_mask & kRate88200Mask) rates |= kRate88200;
+-    if (chosen.rate_mask & kRate96kMask) rates |= kRate96k;
+-    if (!rates) rates = kRate48k;
++    constexpr uint32_t rates = kRate96k;
+ 
+     // 交给栈的 A2DP vendor codec 信息需要 AVDTP service-capability  framing：
+     // [0]=LOSC（后面 CIE 的字节数），[1]=媒体类型，然后是 make_config() 的 12 字节 CIE。
+diff --git a/codec-l2hc/src/main/cpp/l2hc_codec_info.cpp b/codec-l2hc/src/main/cpp/l2hc_codec_info.cpp
+--- a/codec-l2hc/src/main/cpp/l2hc_codec_info.cpp
++++ b/codec-l2hc/src/main/cpp/l2hc_codec_info.cpp
+@@ -129,74 +129,32 @@
+     }
+ }
+ 
+-bool supports_profile(const uint8_t* info) {
+-    Info parsed;
+-    return parse(info, &parsed) && parsed.codec_id == kCodecL2hcV2 &&
+-           parsed.bits_code == kBps24Code && (parsed.rate_mask & kAnyUsableRate);
++// Test6 只接受耳机声明的、已验证的 96 kHz 双声道档位。
++static bool usable(const Info& info) {
++    return info.codec_id == kCodecL2hcV2 && info.bits_code == kBps24Code &&
++           (info.rate_mask & kRate96kMask) && (info.bitrate & kTestedBitrates);
++}
++
++bool supports_profile(const uint8_t* info) {
++    Info parsed;
++    return parse(info, &parsed) && usable(parsed);
+ }
+ 
+ void make_capability(uint8_t* out) {
+-    // 保持本地 12 字节形状（标记在 0、rate 在字节 8），让 codec object
+-    // 和 codec_rate() 与现有注册逻辑保持一致。
+-    // 旧代码写 kRate96kLegacyMask(0x08)，但 0x08 实为 88200 —— 等于错误地
+-    // 向栈宣告 88.2k 能力。改为 48k(0x04)：这副耳机实际声明 48|96，48k
+-    // 是有抓包证明能出声的默认档；96k 仍由 set_audio() 的能力位单独宣告。
+-    serialize({kCodecL2hcV2, kBps24Code, kRate48kMask, 0}, out);
++    serialize({kCodecL2hcV2, kBps24Code, kRate96kMask, kTestedBitrates}, out);
+ }
+ 
+ void make_config_cie(uint8_t* out) {
+-    // 来自这副耳机本身的线上证据，不是别的手机/SEP：
+-    //   work/logs/snoop-145603.log（26561 个连续媒体包，有声）
+-    //   work/logs/xiaomi/snoop10.log（3977 个连续媒体包，有声）
+-    // 两者都带有手机->耳机的 SET_CONFIGURATION 块
+-    //   00 FF 7D 02 00 00 37 4C 02 04 01 60
+-    // 即单一 rate（48 kHz、0x04）和码率 0x0160（掩码 320|192|144），
+-    // 落在对方声明的 0x0160 之内。之前的 0x14/0x0F70 来自另一份抓包，
+-    // 它通告的 96 kHz 和 960/640 kbps 这副耳机从未声明过，对方会在约 32 帧后 ABORT。
+-    //
+-    // 栈把这个块原样作为 SET_CONFIGURATION 发出，所以它必须是
+-    // *已选配置*，而不是宽泛的 capability 掩码。
+-    serialize({kCodecL2hcV2, kBps24Code, kRate48kMask, 0x0160}, out);
++    make_capability(out);
+ }
+ 
+ bool make_config_for_rate(const uint8_t* peer, uint8_t* out, uint32_t want_hz) {
+     Info parsed;
+-    if (!parse(peer, &parsed) || parsed.codec_id != kCodecL2hcV2 ||
+-        parsed.bits_code != kBps24Code)
+-        return false;
+-    // 只选一个 rate —— 与有声 SET_CONFIGURATION 抓包相同的单热形式。
+-    // 绝不发多位掩码：早期用 0x14 加 0x0F70 的尝试在约 32 帧后 ABORT。
+-    //
+-    // 优先级：框架显式请求（want_hz）且在对方声明+编码器支持范围内 → 用它；
+-    // 否则按 rate_from_mask 的顺序取对方声明的最高档（96k > 88.2k > 48k > 44.1k），
+-    // 与 rate_from_mask 的多位取值保持一致。192000 等不支持值由 mask_from_rate
+-    // 返回 0，自然被忽略。
+-    uint8_t want_mask = mask_from_rate(want_hz);
+-    uint8_t rate = 0;
+-    if (want_mask && (parsed.rate_mask & want_mask)) {
+-        rate = want_mask;  // 用户显式选的档，耳机也声明了
+-    } else if (parsed.rate_mask & kRate96kMask) {
+-        rate = kRate96kMask;
+-    } else if (parsed.rate_mask & kRate88200Mask) {
+-        rate = kRate88200Mask;
+-    } else if (parsed.rate_mask & kRate48kMask) {
+-        rate = kRate48kMask;
+-    } else if (parsed.rate_mask & kRate44100Mask) {
+-        rate = kRate44100Mask;
+-    }
+-    if (!rate) return false;
+-    // 码率字段宣告的是*掩码*，不是单一码率 —— 参考抓包里耳机通告 0x0160，
+-    // 手机在 SET_CONFIGURATION 里也宣告 0x0160，实际流跑的是掩码里的最高档
+-    // 320 kbps（400 字节/帧 = 320 kbps，与 413 字节的 RTP 包完全吻合）。
+-    //
+-    // 关键：编码器必须落在宣告的掩码内。之前这里宣告 0x0160（{144,192,320}）
+-    // 却让编码器跑 960 kbps —— 超出对方通告的范围，对方解不出来，
+-    // 结果就是连上、握手成功、码流照发、耳机没声音。
+-    //
+-    // 宣告对方的掩码原样，编码器取掩码里的最高档。
+-    uint16_t mask = parsed.bitrate;
+-    if (!max_bitrate(mask)) mask = kDefaultBitrateMask;
+-    serialize({kCodecL2hcV2, kBps24Code, rate, mask}, out);
++    if (!out || (want_hz && want_hz != 96000) || !parse(peer, &parsed) || !usable(parsed))
++        return false;
++    parsed.rate_mask = kRate96kMask;
++    parsed.bitrate &= kTestedBitrates;
++    serialize(parsed, out);
+     return true;
+ }
+ 
+diff --git a/codec-l2hc/src/main/cpp/l2hc_codec_info.h b/codec-l2hc/src/main/cpp/l2hc_codec_info.h
+--- a/codec-l2hc/src/main/cpp/l2hc_codec_info.h
++++ b/codec-l2hc/src/main/cpp/l2hc_codec_info.h
+@@ -55,8 +55,8 @@
+ constexpr uint16_t kBitrateMaskFirst = 0x0010;  // bit4 = 96 kbps
+ constexpr uint16_t kBitrateMaskLast = 0x0800;   // bit11 = 960 kbps
+ constexpr size_t kBitrateLadderSize = 8;
+-// 耳机实际通告的掩码：{144, 192, 320} kbps。对方没通告时用它兜底。
+-constexpr uint16_t kDefaultBitrateMask = 0x0160;
++// 仅 320 / 640 / 960 kbps。未声明码率时不注册可选配置。
++constexpr uint16_t kTestedBitrates = 0x0d00;
+ // 掩码里最高的一档码率（kbps）。掩码为空时返回 0。
+ uint16_t max_bitrate(uint16_t mask);
+ // 掩码里从高到低列出所有可用档位（kbps），返回写出的个数。
+@@ -78,15 +78,9 @@
+ bool supports_profile(const uint8_t* info);
+ // 本地 SEP capability（12 字节）。
+ void make_capability(uint8_t* out);
+-// 栈必须在 SET_CONFIGURATION 里发出的线上配置。抓自一次可用的华为会话：
+-// rate 0x14（48|96）、bitrate 掩码 0x0F70。
+-// 栈可能把 SEP capability 原样当配置发出，所以 SEP capability 与这个块
+-// 都必须是合法、可协商的配置。
+-void make_config_cie(uint8_t* out);
+-// 该 profile 的配置；对方不支持时返回 false。
+-// want_hz：框架显式请求的采样率（44100/48000/88200/96000，0=无请求）。
+-// 只有在对方 CIE 声明了该档时才采用；192000 等编码器不支持的值被忽略。
+-// 无请求时回落到对方声明的 48k > 88.2k > 44.1k > 96k。
++void make_config_cie(uint8_t* out);
++// 该 profile 的配置；对方不支持时返回 false。
++// 只接受默认选择或明确请求的 96 kHz。
+ bool make_config_for_rate(const uint8_t* peer, uint8_t* out, uint32_t want_hz);
+ // 兼容旧重载：prefer_96k=true 等价 want_hz=96000，false 等价无请求。
+ bool make_config(const uint8_t* peer, uint8_t* out, bool prefer_96k);
+diff --git a/codec-l2hc/src/main/cpp/l2hc_interface.cpp b/codec-l2hc/src/main/cpp/l2hc_interface.cpp
+--- a/codec-l2hc/src/main/cpp/l2hc_interface.cpp
++++ b/codec-l2hc/src/main/cpp/l2hc_interface.cpp
+@@ -55,39 +55,15 @@
+ // 阶梯没建起来（还没有协商结果）时的兜底：参考抓包的 320 kbps。
+ constexpr uint32_t kFallbackBitrate = 320;
+ 
+-// 用协商到的掩码重建阶梯。掩码为空时退回 320 kbps 一档。
+-void build_ladder(uint16_t mask) {
+-    g_ladder_size = static_cast<uint32_t>(bitrate_ladder(mask, g_ladder, kBitrateLadderSize));
+-    if (g_ladder_size == 0) {
+-        g_ladder[0] = static_cast<uint16_t>(kFallbackBitrate);
+-        g_ladder_size = 1;
+-    }
+-}
+-
+-// ---------------------------------------------------------------------------
+-// 开发者选项的显示表。
+-//
+-// 显示集合 = 耳机声明的所有档位 + {320, 640, 960} 中未声明的固定档，去重。
+-// 声明档位按其在声明集合中的位置命名：最低=连接、最高=质量、中间=兼顾；
+-// 只有一档时叫连接质量，两档时无「兼顾」。未声明的固定档=超频档位。
+-// 第一项恒为自适应，起点取声明集合的最高档（不取超频档，避免默认就超频）。
+-//
+-// 显示表与 mode 一一对应：mode N 就是 display[N]，N 越大码率越高。
+-// 用户选超频档会真跑该值（承担对方解码器不支持而静音的风险，已确认）。
++// 自适应和手动档位共用协商后的集合。
++void build_ladder(uint16_t mask) {
++    g_ladder_size = static_cast<uint32_t>(bitrate_ladder(mask & kTestedBitrates, g_ladder, kBitrateLadderSize));
++}
++
+ constexpr uint32_t kDisplayCapacity = 16;  // role+kbps 对数上限
+ uint32_t g_display[kDisplayCapacity][2];  // [i][0]=role, [i][1]=kbps
+ uint32_t g_display_size = 0;
+ 
+-// 固定的三个「知名档」，无论耳机是否声明都会出现在显示表里（未声明=超频）。
+-constexpr uint16_t kFixedTiers[] = {320, 640, 960};
+-constexpr size_t kFixedTierCount = sizeof(kFixedTiers) / sizeof(kFixedTiers[0]);
+-
+-bool ladder_has(uint16_t kbps) {
+-    for (uint32_t i = 0; i < g_ladder_size; ++i)
+-        if (g_ladder[i] == kbps) return true;
+-    return false;
+-}
+-
+ void add_display(uint32_t role, uint16_t kbps) {
+     if (g_display_size >= kDisplayCapacity) return;
+     // 第 0 项自适应不参与去重（它的 kbps 只是起点展示，与具体档位同值也保留）。
+@@ -115,11 +91,6 @@
+         else role = kRoleBalanced;
+         add_display(role, g_ladder[i]);
+     }
+-    // 固定档里未声明的补成超频档（从低到高，保证显示表整体码率递增）。
+-    for (size_t j = 0; j < kFixedTierCount; ++j) {
+-        if (!ladder_has(kFixedTiers[j]))
+-            add_display(kRoleOverclock, kFixedTiers[j]);
+-    }
+     // 第 1 项起按 kbps 升序排列（第 0 项自适应固定不动）。
+     // 简单插入排序，条目极少（<=16）。
+     for (uint32_t i = 2; i < g_display_size; ++i) {
+@@ -135,7 +106,7 @@
+ 
+ uint32_t bitrate_for_mode(uint32_t mode) {
+     if (g_display_size == 0) return kFallbackBitrate;
+-    uint32_t index = mode < g_display_size ? mode : g_display_size - 1;
++    uint32_t index = mode < g_display_size ? mode : 0;
+     return g_display[index][1];
+ }
+ 
+@@ -232,51 +203,33 @@
+     reset();
+ }
+ 
+-uint32_t codec_rate(void* codec) {
+-    // 从解析出的 CIE 读单热 rate 掩码，而不是固定偏移。
+-    // select_codec() 现在把带框的配置（[0x0c][0x00][12字节CIE]）存进
+-    // kOta，让栈发出合法的 SET_CONFIGURATION；这会让 CIE 偏移 2 字节，
+-    // 于是字面的 kOta[8] 落在 codec-id 低字节（0x4c）上，
+-    // 它的 0x08 位被误读为 legacy 96k 掩码 —— 结果是编码器按 96 kHz 配置，
+-    // 而线上配置写的是 48 kHz。对方随后在约 4.5 秒时关闭码流。
+-    // parse() 会扫描 0xFF 标记，对带框和裸 12 字节布局都适用。
+-    //
+-    Info parsed;
+-    if (!codec || !parse(port::codec_object::field(codec, port::codec_object::kOta), &parsed))
+-        return 48000;
+-    // 按 CIE 单热掩码精确翻译 4 档（44100/48000/88200/96000）；
+-    // 不支持的位（如 0x01=32k）或解析失败回落到 48k。
+-    uint32_t rate = rate_from_mask(parsed.rate_mask);
+-    return rate ? rate : 48000;
+-}
+-
+-// 协商到的码率掩码。它和采样率来自同一块 CIE —— 线上宣告什么，
+-// 编码器就必须在什么范围里跑。
+-uint16_t codec_bitrate_mask(void* codec) {
+-    if (!codec) return kDefaultBitrateMask;
+-    Info parsed;
+-    if (!parse(port::codec_object::field(codec, port::codec_object::kOta), &parsed))
+-        return kDefaultBitrateMask;
+-    return max_bitrate(parsed.bitrate) ? parsed.bitrate : kDefaultBitrateMask;
+-}
+-
+ void init(const port::PeerParams* peer, void* codec, Read read, Enqueue write) {
+     cleanup();
+     if (!vendor_open()) return;
+-    sample_rate = codec_rate(codec);
+-    frame_samples = sample_rate >= 88200 ? 960 : 480;
+-    block_bytes = frame_samples * kChannels * kBytesPerSample;
+-    const uint16_t mtu = peer && peer->mtu >= 128 ? peer->mtu : 672;
+-    // 码率阶梯由协商到的掩码生成；显示表 = 声明档位 + 未声明的固定档(超频)。
+-    build_ladder(codec_bitrate_mask(codec));
+-    build_display();
+-    applied_mode = __atomic_load_n(&quality_mode, __ATOMIC_RELAXED);
+-    const uint32_t bitrate = bitrate_for_mode(applied_mode);
+-    if (!vendor_configure(sample_rate, static_cast<int>(kBits), static_cast<int>(kChannels),
+-                          static_cast<int>(frame_samples), static_cast<int>(bitrate))) {
++    Info chosen;
++    auto* ota = codec ? port::codec_object::field(codec, port::codec_object::kOta) : nullptr;
++    if (!supports_profile(ota) || !parse(ota, &chosen) || chosen.rate_mask != kRate96kMask) {
++        info("l2hc_incompatible_profile", 0, 0);
+         cleanup();
+         return;
+     }
++    sample_rate = 96000;
++    frame_samples = 960;
++    block_bytes = frame_samples * kChannels * kBytesPerSample;
++    const uint16_t mtu = peer && peer->mtu >= 128 ? peer->mtu : 672;
++    build_ladder(chosen.bitrate);
++    build_display();
++    applied_mode = __atomic_load_n(&quality_mode, __ATOMIC_RELAXED);
++    if (applied_mode >= g_display_size) {
++        applied_mode = 0;
++        __atomic_store_n(&quality_mode, 0U, __ATOMIC_RELAXED);
++    }
++    const uint32_t bitrate = bitrate_for_mode(applied_mode);
++    if (!vendor_configure(sample_rate, static_cast<int>(kBits), static_cast<int>(kChannels),
++                          static_cast<int>(frame_samples), static_cast<int>(bitrate))) {
++        cleanup();
++        return;
++    }
+     read_pcm = read;
+     enqueue = write;
+     packets = Packetizer(mtu, allocate, write);
+@@ -289,7 +242,7 @@
+     info("l2hc_encoder_init", static_cast<int>(sample_rate), static_cast<int>(frame_samples));
+     // 协商结果单独打一行，便于核对「宣告的」与「实跑的」是否一致。
+     info("l2hc_encoder_bitrate", static_cast<int>(bitrate),
+-         static_cast<int>(codec_bitrate_mask(codec)));
++         static_cast<int>(chosen.bitrate & kTestedBitrates));
+ }
+ 
+ uint64_t interval_ms() { return kIntervalMs; }
+@@ -413,7 +366,7 @@
+ 
+ uint32_t bitrate_for_display_mode(uint32_t mode) {
+     if (g_display_size == 0) return kFallbackBitrate;
+-    uint32_t index = mode < g_display_size ? mode : g_display_size - 1;
++    uint32_t index = mode < g_display_size ? mode : 0;
+     return g_display[index][1];
+ }
+ 
+diff --git a/codec-l2hc/src/main/cpp/l2hc_codec.cpp b/codec-l2hc/src/main/cpp/l2hc_codec.cpp
+--- a/codec-l2hc/src/main/cpp/l2hc_codec.cpp
++++ b/codec-l2hc/src/main/cpp/l2hc_codec.cpp
+@@ -90,9 +90,7 @@
+ //
+ bool make_config_adapter(const void* codec, const uint8_t* peer, uint8_t* result) {
+     const uint32_t want_hz = requested_rate_for(codec);
+-    // 把最终判据同步给 core 的 codec_info 路由，让 cfg 报出的采样率与
+-    // 这里生成的 CIE 严格一致；无请求/不支持值回落到 48k。
+-    port::note_preferred_rate(want_hz ? want_hz : 48000);
++    port::note_preferred_rate(96000);
+     return make_config_for_rate(peer, result, want_hz);
+ }
+ 
+@@ -100,7 +98,7 @@
+     "L2HC",
+     kIndex,
+     UINT64_C(0x0000004c37027dff),  // 0xff | vendor << 8 | codec << 24
+-    1200000,  // 对方提供 L2HC 时，优先级高于旧 codec
++    10000,  // 高于默认媒体编码，低于系统手动选择的 1000000。
+     make_codec_table,
+     bind_encoder,
+     is_l2hc,
+ 
+diff --git a/codec-l2hc/src/main/cpp/jni_l2hc.cpp b/codec-l2hc/src/main/cpp/jni_l2hc.cpp
+--- a/codec-l2hc/src/main/cpp/jni_l2hc.cpp
++++ b/codec-l2hc/src/main/cpp/jni_l2hc.cpp
+@@ -27,9 +27,8 @@
+     l2hc::set_rate_preference(rate);
+     // 读回 native 归一化后的偏好（非法 Hz 已被 set_rate_preference 归 0），
+     // 让 codec_info 路由的 cfg 与 CIE/encoder 用同一个值，杜绝分裂。
+-    // 0（未设置）时用 48k 兜底，与 make_config_for_rate 的兜底一致。
+-    const uint32_t normalized = l2hc::preferred_rate();
+-    port::note_preferred_rate(normalized ? normalized : 48000);
++    const uint32_t normalized = l2hc::preferred_rate();
++    port::note_preferred_rate(96000);
+     port::info("l2hc_rate_hz_pref", static_cast<int>(normalized), 0);
+ }
+ 
+diff --git a/codec-l2hc/src/main/java/io/github/wxxsfxyzm/codecinjector/l2hc/L2hcFeature.java b/codec-l2hc/src/main/java/io/github/wxxsfxyzm/codecinjector/l2hc/L2hcFeature.java
+--- a/codec-l2hc/src/main/java/io/github/wxxsfxyzm/codecinjector/l2hc/L2hcFeature.java
++++ b/codec-l2hc/src/main/java/io/github/wxxsfxyzm/codecinjector/l2hc/L2hcFeature.java
+@@ -28,10 +28,8 @@
+  */
+ public final class L2hcFeature implements CodecFeature {
+     // 16 是空闲的 UNKNOWN 源槽；5 是 LC3，19=LHDC V5，20=MIHC，21..29 是 sink。
+-    // priority 必须与 native 侧注册槽位时用的值一致（l2hc_codec.cpp 的 1200000）：
+-    // 写成 CODEC_PRIORITY_HIGHEST 会让栈改走 offload 选择路径，vendor 编码器收不到
+-    // PCM，音频退化成普通 AAC。
+-    static final CodecInfo CODEC = new CodecInfo(16, 0x0000004c37027dffL, "L2HC", 1200000);
++    // 注册优先级仅用于初次协商。手动选择沿用系统的 CODEC_PRIORITY_HIGHEST。
++    static final CodecInfo CODEC = new CodecInfo(16, 0x0000004c37027dffL, "L2HC");
+     // 2026-12-14 单变量开关：尊重耳机抢跑 SET_CONFIG 的结果，不再把非 L2HC 强切成 L2HC。
+     // true（默认）= 强切关：耳机抢跑 AAC=用户关了 L2HC 开关=要 AAC；抢跑 L2HC=要 L2HC，均为预期。
+     // false = 恢复旧强切基线（autoSelect conn+500 主动 setCodecConfigPreference），一键回退。
+@@ -50,7 +48,7 @@
+     // 码率档位以前只在内存里，每次 registerQuality() 都回退到 0，
+     // 导致进程被杀后开发者选项里的开关看起来失效。这里用同样的机制；
+     // 依旧不依赖 Settings.Global，也不重协商 codec。
+-    private static final String PREFS_NAME = "huaweipods_l2hc";
++    private static final String PREFS_NAME = "huaweipods_l2hc_96k";
+     private static final String PREFS_FORMER = null;
+     private static final String PREF_QUALITY = "quality_mode";
+     // 档位扩展到 0..4 后的一次性迁移标记。旧语义 1=640/2=320/3=192，
+@@ -116,18 +114,6 @@
+ 
+     @Override public void onBluetooth(BluetoothHost host) {
+         registerQuality(host);
+-        // 最小改动：每次连接确定性地选中 L2HC。ROM 通常会自己选它（优先级最高），
+-        // 但 Echo1 时序可能抖动，导致对方只提供 AAC（selectable= AAC）。
+-        // auto_select 是安全兜底：只在 L2HC 已在 selectable 列表里时才动作，
+-        // 且使用标准的 preference API。重要：绝不要重新启用 L2hcOutputFix ——
+-        // 它的重连会拆掉健康的 AVDTP 链路，已被证实是 CID 0x0001 / 回落到 AAC
+-        // 的元凶。
+-        //
+-        // 「选中 L2HC」写框架层偏好（与 main 一致），让 MIUI 设置显示 L2HC。
+-        // 写偏好必须用 BluetoothHost.codecConfig()：补齐 codecType、priority 用
+-        // 槽位值 1200000，否则 MIUI 认不出 codec / 栈走 offload，会外放或退化 AAC。
+-        registerAutoSelect(host);
+-        if (kRateSwitchReconnectOn) registerRateSwitchReconnect(host);
+     }
+ 
+     /**
+@@ -479,6 +465,14 @@
+         return candidate >= 0 && candidate <= max ? candidate : 0;
+     }
+ 
++    static int selectedMode() {
++        return qualityMode;
++    }
++
++    static void selectMode(Context context, int mode) {
++        setQualityMode(context, mode, prefs);
++    }
++
+     private static void setQualityMode(Context context, int mode, SharedPreferences prefs) {
+         qualityMode = clampMode(mode);
+         L2hcNative.nativeSetQualityMode(qualityMode);
+@@ -626,89 +620,13 @@
+         }
+         L2hcNative.nativeSetQualityMode(qualityMode);
+         log("stage=l2hc_quality restored=" + qualityMode);
+-        // 采样率偏好（Hz）。系统下拉的每连接请求在 native 层优先，本值只在框架
+-        // 没有显式请求速率时生效。0=未设置 → trySelect 首次连接按耳机声明最高档
+-        // 初始化；非 0=用户设定，跨重连一直沿用。
+-        int rateHz = savedRateHz();
+-        L2hcNative.nativeSetRateHz(rateHz);
+-        log("stage=l2hc_rate restored_hz=" + rateHz);
+-
+-        // 系统下拉本身不会为动态注入的 L2HC 跨连接保存选择：栈在重连时把
+-        // selectable 的 48|96 掩码写回 kUser，native 只能回落到默认值。
+-        // 这里观察真正协商出来的 L2HC 采样率，把用户最后一次选择落到 Prefs。
+-        // 延迟 1 秒重读：协商途中可能出现瞬时 48k，不能把它当成用户选择。
+-        final Runnable[] rateTask = new Runnable[1];
+-        rateTask[0] = () -> {
+-            try {
+-                BluetoothDevice device = host.activeDevice();
+-                if (device == null) return;
+-                BluetoothCodecStatus status = host.codecStatus(device);
+-                BluetoothCodecConfig current = status == null ? null : status.getCodecConfig();
+-                if (current == null || !CODEC.matches(current)) return;
+-                int rate = current.getSampleRate();
+-                int chosenHz = highestRateHz(rate);
+-                // 只有栈收到用户显式速率请求时才写回偏好（1/2/4/8 = 4 档）。
+-                // 请求 0（无请求）或 10(48|96 掩码)时，当前协商值不是用户下拉
+-                // 主动选的，不能写回——否则非用户的协商瞬态会污染持久化偏好。
+-                // 以 native 在协商路径记录的值为准确实反映栈写入。
+-                int request = L2hcNative.nativeLastRateRequest();
+-                int requestedHz = rateHzFromRequest(request);
+-                boolean explicitRequest = requestedHz != 0;
+-                final String addr = device.getAddress();
+-                int preferHz = savedRateHz();
+-                log("stage=l2hc_rate observe request=" + request + " rate=" + rate
+-                        + " chosen_hz=" + chosenHz + " prefer_hz=" + preferHz
+-                        + " write=" + explicitRequest);
+-
+-                if (explicitRequest) {
+-                    Integer tries = rateCorrectTries.get(addr);
+-                    // 若本连接发起过纠偏（tries>0），这个显式请求是我们写 preference
+-                    // 导致的，不是用户选择：纠偏成功就清状态，失败也绝不写回，
+-                    // 避免把持久化偏好污染成 ROM 默认值。
+-                    if (tries != null && tries > 0) {
+-                        if (chosenHz == requestedHz) {
+-                            rateCorrectTries.remove(addr);
+-                            log("stage=l2hc_rate corrected_ok hz=" + requestedHz);
+-                        }
+-                        return;
+-                    }
+-                    // 用户真实选择：写回偏好（尊重用户的任意档）。
+-                    rateCorrectTries.remove(addr);
+-                    if (chosenHz != preferHz) setRatePreference(requestedHz);
+-                    return;
+-                }
+-
+-                // 无显式请求：当前采样率来自 ROM 默认或我们自己的偏好。
+-                // 偏好档与当前不符（典型：ROM 以默认低档建链）= 需要纠偏。
+-                if (preferHz != 0 && chosenHz != preferHz) {
+-                    long now = System.currentTimeMillis();
+-                    Long last = rateCorrectAt.get(addr);
+-                    Integer tries = rateCorrectTries.get(addr);
+-                    int n = tries == null ? 0 : tries;
+-                    if (n < 3 && (last == null || now - last > 8000L)) {
+-                        if (forceRateHz(host, device, status, preferHz)) {
+-                            rateCorrectAt.put(addr, now);
+-                            rateCorrectTries.put(addr, n + 1);
+-                            log("stage=l2hc_rate correct_hz try=" + (n + 1)
+-                                    + " hz=" + preferHz + " request=" + request + " rate=" + rate);
+-                        } else {
+-                            log("stage=l2hc_rate correct_no_candidate request=" + request);
+-                        }
+-                    } else if (n >= 3) {
+-                        log("stage=l2hc_rate correct_exhausted tries=" + n);
+-                    }
+-                }
+-            } catch (Throwable error) {
+-                log("stage=l2hc_rate persist_error=" + error);
+-            }
+-        };
++        // 单采样率构建不需要旧的自动纠偏和强制重连。
++        L2hcNative.nativeSetRateHz(96000);
+         host.addCodecListener((device, status) -> {
+             BluetoothCodecConfig current = status == null ? null : status.getCodecConfig();
+             if (current == null || !CODEC.matches(current)) return;
+             // 协商完成后把真实阶梯同步给 Settings，让开发者选项显示真实 kbps。
+             broadcastState(host.context);
+-            if (rateTask[0] != null) host.handler.removeCallbacks(rateTask[0]);
+-            host.handler.postDelayed(rateTask[0], 1000);
+         });
+ 
+         IntentFilter filter = new IntentFilter();
+diff --git a/core/src/main/cpp/stack.cpp b/core/src/main/cpp/stack.cpp
+--- a/core/src/main/cpp/stack.cpp
++++ b/core/src/main/cpp/stack.cpp
+@@ -115,7 +115,7 @@
+ void* end_session_backup;
+ uint32_t encoder_rate;       // rate reported by the last codec encoder init
+ bool encoder_rate_pending;   // that init precedes the next setup_codec
+-uint32_t g_preferred_rate;   // developer-option sample-rate preference (48k/96k)
++uint32_t g_preferred_rate = 96000;   // developer-option sample-rate preference (48k/96k)
+ uint32_t configured_rate;    // rate of the last setup_codec, 0 when not a registered codec
+ uint32_t session_rate;       // rate the running HAL session was started with, 0 when unknown
+ bool session_started;
+@@ -438,7 +438,7 @@
+     // make_config 正好写 12 字节（vendor codec 信息元素）。
+     // 把这 12 字节清零，45 字节区域的其余部分不动。
+     uint8_t config[12] = {0};
+-    if (!plugin->make_config(self, peer, config)) return accepted;
++    if (!plugin->make_config(self, peer, config)) return false;
+     memcpy(result, config, sizeof(config));
+     if (logs_left(&vendor_logs)) {
+         info("set_config_result", static_cast<int>(is_cap), plugin->index);
+diff --git a/codec-l2hc/src/test/cpp/l2hc_codec_info_test.cpp b/codec-l2hc/src/test/cpp/l2hc_codec_info_test.cpp
+--- a/codec-l2hc/src/test/cpp/l2hc_codec_info_test.cpp
++++ b/codec-l2hc/src/test/cpp/l2hc_codec_info_test.cpp
+@@ -20,23 +20,24 @@
+            parsed.bits_code == kBps24Code && parsed.rate_mask == 0x14);
+     assert(supports_profile(kPeer));
+ 
+-    // 由对方构造的配置：48 kHz 和大端 0x0160，与本副耳机有声
+-    // SET_CONFIGURATION 抓包一致。
+-    uint8_t config[kInfoSize];
+-    assert(make_config(kPeer, config, false));
+-    assert(config[8] == kRate96kMask);
+-    assert(make_config_for_rate(kPeer, config, 44100));
+-    assert(config[8] == kRate96kMask);
+-    assert(make_config_for_rate(kPeer, config, 48000));
+-    const int off = 0;  // serialize 写裸 12 字节块（标记在 0）
+-    assert(config[off + 0] == kVendorType);
+-    assert(config[off + 8] == kRate48kMask);
+-    assert(config[off + 9] == 0x01 && config[off + 10] == 0x60);
+-
+-    // 交给栈当作 SET_CONFIGURATION 的块必须完全一致。
+-    uint8_t cie[kInfoSize];
+-    make_config_cie(cie);
+-    assert(memcmp(cie, config, kInfoSize) == 0);
++    uint8_t config[kInfoSize];
++    assert(make_config(kPeer, config, false));
++    assert(config[8] == kRate96kMask && config[9] == 0x01 && config[10] == 0);
++    assert(!make_config_for_rate(kPeer, config, 48000));
++
++    uint8_t peer[sizeof(kPeer)];
++    memcpy(peer, kPeer, sizeof(peer));
++    peer[10] = kRate48kMask;
++    assert(!supports_profile(peer));
++    peer[10] = kRate96kMask;
++    peer[11] = 0x02;  // 仅有 528 及低码率。
++    assert(!make_config(peer, config, true));
++    peer[11] = 0x0f;
++    assert(make_config(peer, config, true));
++    assert(config[9] == 0x0d && config[10] == 0);
++    uint16_t ladder[3];
++    assert(bitrate_ladder(kTestedBitrates, ladder, 3) == 3);
++    assert(ladder[0] == 960 && ladder[1] == 640 && ladder[2] == 320);
+ 
+     // 本地 capability 的标记在 0；两种形状都必须能识别。
+     uint8_t capability[kInfoSize];

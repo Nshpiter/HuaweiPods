@@ -1,0 +1,87 @@
+diff --git a/l2hc-native/src/l2hc_native.c b/l2hc-native/src/l2hc_native.c
+--- a/l2hc-native/src/l2hc_native.c
++++ b/l2hc-native/src/l2hc_native.c
+@@ -740,7 +740,7 @@
+     } else {
+         int top = w->bits_left;
+         int bot = nbits - top;
+-        w->words[w->word_idx] |= (val >> bot);
++        if (top != 0) w->words[w->word_idx] |= (val >> bot);
+         w->word_idx++;
+         w->bits_left = 64 - bot;
+         w->words[w->word_idx] = (val << w->bits_left);
+@@ -978,7 +978,11 @@
+     if (!encoder || !buffer || size < sizeof(L2hcEncoderState)) {
+         return -1;
+     }
+-    ensure_cos_tables();
++#if !LOCAL_96K_ONLY
++    ensure_cos_tables();
++#elif !CLEANROOM_FIX_96K_MDCT_FFT
++#error LOCAL_96K_ONLY requires the 960-point FFT
++#endif
+ 
+     L2hcEncoderState *st = (L2hcEncoderState *)buffer;
+     memset(st, 0, sizeof(L2hcEncoderState));
+@@ -992,6 +996,10 @@
+     st->target_frame_bits = 3200;
+     st->window = MDCT_HRA_WINDOW_480_10MS;
+ 
++#if LOCAL_96K_ONLY
++    /* Require explicit configuration before the first frame. */
++    st->frame_samples = 0;
++#endif
+     *encoder = st;
+     return 0;
+ }
+@@ -1001,6 +1009,13 @@
+     L2hcEncoderState *st = (L2hcEncoderState *)encoder;
+     if (st->magic != L2HC_MAGIC) return -1;
+ 
++#if LOCAL_96K_ONLY
++    /* Keep the last valid configuration intact on a rejected rate change. */
++    if (param->sample_rate != 96000 || param->frame_samples != 960 ||
++        param->channels != 2 || param->bps != 24 ||
++        (param->bitrate_kbps != 320 && param->bitrate_kbps != 640 &&
++         param->bitrate_kbps != 960)) return -1;
++#endif
+     st->sample_rate = param->sample_rate;
+     st->bps = param->bps;
+     st->channels = param->channels;
+@@ -1995,6 +2010,7 @@
+ }
+ /* Per-channel diff_sf flag (0/1) for the packed bitstream. */
+ static int huawei_diff_sf_flag_perch(L2hcEncoderState *st, int ch) {
++    if (st->frame_samples != 960) return st->diff_sf_flag;
+     for (int b = 1; b < L2HC_NUM_BANDS; b++) {
+         int d = st->scale_factors[ch][b] - st->scale_factors[ch][b-1];
+         int ad = d < 0 ? -d : d;
+@@ -3210,6 +3226,18 @@
+         }
+ #if CLEANROOM_FIX_96K_RES_INTER
+         pack_mdct_res_ch(st, w, ch);   /* Huawei: residual packed per channel */
++#if LOCAL_PAD_96K_STEREO
++        /* In V2 stereo the next control bit starts at 7 + the channel budget,
++         * even when silence or sparse spectra exhaust the residual bins. */
++        if (ch == 0 && st->channels == 2 && st->sample_rate == 96000) {
++            int gap = 7 + L2HC96_RATE_GOAL(st) - w->total_bits;
++            while (gap > 0) {
++                int bits = gap > 32 ? 32 : gap;
++                bw_write(w, 0, bits);
++                gap -= bits;
++            }
++        }
++#endif
+ #endif
+ #if CLEANROOM_FIX_96K_RESBITS
+         if (ch == 0) for (int i=0;i<24;i++) bw_write(w, HW_RES_CH0[i], 1);
+@@ -3465,6 +3493,9 @@
+     if (st->magic != L2HC_MAGIC) return -1;
+ 
+     const int N = st->frame_samples;
++#if LOCAL_96K_ONLY
++    if (N != 960) return -1;
++#endif
+     const int channels = st->channels;
+     const int bytes_per_sample = st->bps / 8;
+     const uint32_t expected_in = N * channels * bytes_per_sample;

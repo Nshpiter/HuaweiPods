@@ -2,8 +2,6 @@ package moe.chenxy.huaweipods.ui.pages
 
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.fillMaxSize
-import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.MutableState
@@ -14,14 +12,13 @@ import androidx.compose.ui.unit.dp
 import moe.chenxy.huaweipods.R
 import moe.chenxy.huaweipods.config.ConfigManager
 import moe.chenxy.huaweipods.ui.AppLocale
-import top.yukonga.miuix.kmp.basic.BasicComponent
+import top.yukonga.miuix.kmp.basic.SmallTitle
+import top.yukonga.miuix.kmp.preference.ArrowPreference
+import androidx.compose.foundation.lazy.LazyListScope
+import androidx.compose.foundation.layout.Arrangement
 import top.yukonga.miuix.kmp.basic.Card
-import top.yukonga.miuix.kmp.basic.Icon
-import top.yukonga.miuix.kmp.icon.MiuixIcons
-import top.yukonga.miuix.kmp.icon.extended.ChevronForward
 import top.yukonga.miuix.kmp.preference.OverlayDropdownPreference
 import top.yukonga.miuix.kmp.preference.SwitchPreference
-import top.yukonga.miuix.kmp.theme.MiuixTheme
 
 @Composable
 fun SettingsPage(
@@ -97,6 +94,7 @@ fun SettingsPage(
         stringResource(R.string.click_action_system_settings),
     )
     LazyColumn(
+        verticalArrangement = Arrangement.spacedBy(12.dp),
         modifier = modifier.fillMaxSize(),
         contentPadding = PaddingValues(
             top = contentPadding.calculateTopPadding() + 12.dp,
@@ -105,112 +103,111 @@ fun SettingsPage(
             end = 12.dp
         ),
     ) {
-        item {
-            Card {
-                BasicComponent(
-                    title = stringResource(R.string.theme_title),
-                    summary = stringResource(R.string.theme_color_summary),
-                    endActions = {
-                        Icon(
-                            imageVector = MiuixIcons.ChevronForward,
-                            contentDescription = null,
-                            tint = MiuixTheme.colorScheme.onSurfaceVariantActions,
-                        )
-                    },
-                    onClick = onOpenTheme,
+        section(R.string.settings_general) {
+            ArrowPreference(
+                title = stringResource(R.string.theme_title),
+                summary = stringResource(R.string.theme_color_summary),
+                onClick = onOpenTheme,
+            )
+            OverlayDropdownPreference(
+                title = stringResource(R.string.language),
+                summary = stringResource(R.string.language_summary),
+                items = languageOptions,
+                selectedIndex = appLanguage.value.coerceIn(languageOptions.indices),
+                onSelectedIndexChange = { onAppLanguageChange(it) }
+            )
+            OverlayDropdownPreference(
+                title = stringResource(R.string.log_level),
+                summary = stringResource(R.string.log_level_summary),
+                items = logLevelOptions,
+                selectedIndex = logLevelValues.indexOf(logLevel.value).coerceAtLeast(0),
+                onSelectedIndexChange = { onLogLevelChange(logLevelValues[it]) }
+            )
+            SwitchPreference(
+                title = stringResource(R.string.hide_desktop_icon),
+                summary = stringResource(R.string.hide_desktop_icon_summary),
+                checked = desktopIconHidden.value,
+                onCheckedChange = { onDesktopIconHiddenChange(it) }
+            )
+            SwitchPreference(
+                title = stringResource(R.string.check_updates_on_launch),
+                summary = stringResource(R.string.check_updates_on_launch_summary),
+                checked = checkUpdatesOnLaunch.value,
+                onCheckedChange = { onCheckUpdatesOnLaunchChange(it) },
+            )
+        }
+
+        section(R.string.settings_notifications) {
+            OverlayDropdownPreference(
+                title = stringResource(R.string.island_mode),
+                summary = stringResource(R.string.island_mode_summary),
+                items = islandModeOptions,
+                selectedIndex = islandModeValues.indexOf(islandMode.value).coerceAtLeast(0),
+                onSelectedIndexChange = { onIslandModeChange(islandModeValues[it]) },
+            )
+            SwitchPreference(
+                title = stringResource(R.string.persistent_island),
+                summary = stringResource(R.string.persistent_island_summary),
+                checked = persistentIslandEnabled.value,
+                enabled = islandMode.value != ConfigManager.ISLAND_MODE_NONE,
+                onCheckedChange = onPersistentIslandEnabledChange,
+            )
+            SwitchPreference(
+                title = stringResource(R.string.persistent_notification),
+                summary = stringResource(R.string.persistent_notification_summary),
+                checked = persistentNotificationEnabled.value,
+                onCheckedChange = onPersistentNotificationEnabledChange,
+            )
+            SwitchPreference(
+                title = stringResource(R.string.lockscreen_notification),
+                summary = stringResource(R.string.lockscreen_notification_summary),
+                checked = lockscreenNotificationEnabled.value,
+                onCheckedChange = onLockscreenNotificationEnabledChange,
+            )
+        }
+
+        section(R.string.settings_controls) {
+            SwitchPreference(
+                title = stringResource(R.string.milink_low_latency_card),
+                summary = stringResource(R.string.milink_low_latency_card_summary),
+                checked = milinkLowLatencyCardEnabled.value,
+                onCheckedChange = onMilinkLowLatencyCardEnabledChange,
+            )
+            SwitchPreference(
+                title = stringResource(R.string.bottom_popup),
+                summary = stringResource(R.string.bottom_popup_summary),
+                checked = bottomPopupEnabled.value,
+                onCheckedChange = onBottomPopupEnabledChange,
+            )
+        }
+
+        section(R.string.settings_actions) {
+            OverlayDropdownPreference(
+                title = stringResource(R.string.notification_click_action),
+                summary = stringResource(R.string.notification_click_action_summary),
+                items = notificationClickActionOptions,
+                selectedIndex = notificationClickActionValues.indexOf(notificationClickAction.value).coerceAtLeast(0),
+                onSelectedIndexChange = { onNotificationClickActionChange(notificationClickActionValues[it]) }
+            )
+            if (notificationClickAction.value == ConfigManager.NOTIFICATION_CLICK_MODULE_POPUP) {
+                OverlayDropdownPreference(
+                    title = stringResource(R.string.more_click_action),
+                    summary = stringResource(R.string.more_click_action_summary),
+                    items = moreClickActionOptions,
+                    selectedIndex = moreClickActionValues.indexOf(moreClickAction.value).coerceAtLeast(0),
+                    onSelectedIndexChange = { onMoreClickActionChange(moreClickActionValues[it]) }
                 )
             }
         }
+    }
+}
 
-        item {
-            Card(modifier = Modifier.padding(top = 12.dp)) {
-                OverlayDropdownPreference(
-                    title = stringResource(R.string.language),
-                    summary = stringResource(R.string.language_summary),
-                    items = languageOptions,
-                    selectedIndex = appLanguage.value.coerceIn(languageOptions.indices),
-                    onSelectedIndexChange = { onAppLanguageChange(it) }
-                )
-                OverlayDropdownPreference(
-                    title = stringResource(R.string.log_level),
-                    summary = stringResource(R.string.log_level_summary),
-                    items = logLevelOptions,
-                    selectedIndex = logLevelValues.indexOf(logLevel.value).coerceAtLeast(0),
-                    onSelectedIndexChange = { onLogLevelChange(logLevelValues[it]) }
-                )
-                SwitchPreference(
-                    title = stringResource(R.string.hide_desktop_icon),
-                    summary = stringResource(R.string.hide_desktop_icon_summary),
-                    checked = desktopIconHidden.value,
-                    onCheckedChange = { onDesktopIconHiddenChange(it) }
-                )
-                SwitchPreference(
-                    title = stringResource(R.string.check_updates_on_launch),
-                    summary = stringResource(R.string.check_updates_on_launch_summary),
-                    checked = checkUpdatesOnLaunch.value,
-                    onCheckedChange = { onCheckUpdatesOnLaunchChange(it) },
-                )
-            }
-        }
-
-        item {
-            Card(modifier = Modifier.padding(top = 12.dp)) {
-                OverlayDropdownPreference(
-                    title = stringResource(R.string.island_mode),
-                    summary = stringResource(R.string.island_mode_summary),
-                    items = islandModeOptions,
-                    selectedIndex = islandModeValues.indexOf(islandMode.value).coerceAtLeast(0),
-                    onSelectedIndexChange = { onIslandModeChange(islandModeValues[it]) },
-                )
-                SwitchPreference(
-                    title = stringResource(R.string.persistent_island),
-                    summary = stringResource(R.string.persistent_island_summary),
-                    checked = persistentIslandEnabled.value,
-                    enabled = islandMode.value != ConfigManager.ISLAND_MODE_NONE,
-                    onCheckedChange = onPersistentIslandEnabledChange,
-                )
-                SwitchPreference(
-                    title = stringResource(R.string.persistent_notification),
-                    summary = stringResource(R.string.persistent_notification_summary),
-                    checked = persistentNotificationEnabled.value,
-                    onCheckedChange = onPersistentNotificationEnabledChange,
-                )
-                SwitchPreference(
-                    title = stringResource(R.string.lockscreen_notification),
-                    summary = stringResource(R.string.lockscreen_notification_summary),
-                    checked = lockscreenNotificationEnabled.value,
-                    onCheckedChange = onLockscreenNotificationEnabledChange,
-                )
-                SwitchPreference(
-                    title = stringResource(R.string.milink_low_latency_card),
-                    summary = stringResource(R.string.milink_low_latency_card_summary),
-                    checked = milinkLowLatencyCardEnabled.value,
-                    onCheckedChange = onMilinkLowLatencyCardEnabledChange,
-                )
-                SwitchPreference(
-                    title = stringResource(R.string.bottom_popup),
-                    summary = stringResource(R.string.bottom_popup_summary),
-                    checked = bottomPopupEnabled.value,
-                    onCheckedChange = onBottomPopupEnabledChange,
-                )
-                OverlayDropdownPreference(
-                    title = stringResource(R.string.notification_click_action),
-                    summary = stringResource(R.string.notification_click_action_summary),
-                    items = notificationClickActionOptions,
-                    selectedIndex = notificationClickActionValues.indexOf(notificationClickAction.value).coerceAtLeast(0),
-                    onSelectedIndexChange = { onNotificationClickActionChange(notificationClickActionValues[it]) }
-                )
-                if (notificationClickAction.value == ConfigManager.NOTIFICATION_CLICK_MODULE_POPUP) {
-                    OverlayDropdownPreference(
-                        title = stringResource(R.string.more_click_action),
-                        summary = stringResource(R.string.more_click_action_summary),
-                        items = moreClickActionOptions,
-                        selectedIndex = moreClickActionValues.indexOf(moreClickAction.value).coerceAtLeast(0),
-                        onSelectedIndexChange = { onMoreClickActionChange(moreClickActionValues[it]) }
-                    )
-                }
-
-            }
-        }
+private fun LazyListScope.section(title: Int, content: @Composable () -> Unit) {
+    item(key = title) {
+        SmallTitle(
+            text = stringResource(title),
+            insideMargin = PaddingValues(horizontal = 18.dp, vertical = 8.dp),
+        )
+        Card { content() }
     }
 }

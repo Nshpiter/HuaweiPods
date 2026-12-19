@@ -31,6 +31,7 @@ internal object HuaweiSharedControlClient {
         name: String = "",
         gains: List<Int> = emptyList(),
         enabled: Boolean = false,
+        bitrateKbps: Int = -1,
         complete: (ByteArray?) -> Unit,
     ) {
         val appContext = context.applicationContext ?: context
@@ -53,6 +54,7 @@ internal object HuaweiSharedControlClient {
                 putExtra("name", name)
                 putExtra("gains", gains.toIntArray())
                 putExtra("enabled", enabled)
+                if (bitrateKbps >= 0) putExtra("bitrate_kbps", bitrateKbps)
                 addFlags(Intent.FLAG_RECEIVER_FOREGROUND)
             })
         }.isSuccess

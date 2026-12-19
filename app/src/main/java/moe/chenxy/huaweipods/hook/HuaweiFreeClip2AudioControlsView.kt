@@ -3,12 +3,16 @@ package moe.chenxy.huaweipods.hook
 import android.content.Context
 import android.graphics.Color
 import android.graphics.Typeface
+import android.graphics.drawable.GradientDrawable
+import android.text.TextUtils
 import android.util.TypedValue
 import android.view.Gravity
 import android.view.View
 import android.view.ViewGroup
+import android.view.WindowManager
 import android.widget.LinearLayout
-import android.widget.PopupMenu
+import android.widget.PopupWindow
+import android.widget.ScrollView
 import android.widget.TextView
 import moe.chenxy.huaweipods.R
 import moe.chenxy.huaweipods.pods.FreeClip2SoundEffect
@@ -94,6 +98,54 @@ internal class HuaweiFreeClip2AudioControlsView(
 
     private var sectionTitleStyle: SectionTitleStyle? = null
     private var hostAccentColor: Int? = null
+    private var nextSection = 0
+    private var presetMenu: PopupWindow? = null
+
+    // 宿主高频刷新音量和电量时复用同一组控件，保留滚动位置和弹出菜单的锚点。
+    private inner class Section(context: Context) : LinearLayout(context) {
+        val heading = TextView(context).apply {
+            maxLines = 1
+            ellipsize = TextUtils.TruncateAt.END
+            setPadding(context.dp(4), context.dp(8), context.dp(4), context.dp(4))
+        }
+        val header = LinearLayout(context).apply {
+            gravity = Gravity.CENTER_VERTICAL
+            addView(heading, LayoutParams(0, LayoutParams.WRAP_CONTENT, 1f))
+        }
+        var select: (Int) -> Unit = {}
+        val selector = HuaweiAncSubModeSelectorView(context) { select(it) }
+
+        init {
+            orientation = VERTICAL
+            addView(header, LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.WRAP_CONTENT))
+            addView(selector, LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.WRAP_CONTENT))
+        }
+
+        // 仅 6i 的独立音效区使用标题栏菜单，不增加 FreeClip 2 固定槽位的高度。
+        val customAction by lazy {
+            TextView(context).apply {
+                gravity = Gravity.END or Gravity.CENTER_VERTICAL
+                isFocusable = true
+                maxLines = 1
+                ellipsize = TextUtils.TruncateAt.END
+                minHeight = context.dp(44)
+                setTextSize(TypedValue.COMPLEX_UNIT_SP, 14f)
+                setPaddingRelative(context.dp(8), 0, context.dp(6), 0)
+                background = selector.segmentBackground(false, false, Color.GRAY)
+                val arrowId = resources.getIdentifier("ic_arrow_down_24dp", "drawable", context.packageName)
+                val arrow = context.getDrawable(arrowId.takeIf { it != 0 } ?: android.R.drawable.arrow_down_float)?.mutate()
+                val size = context.dp(if (arrowId == 0) 10 else 18)
+                arrow?.setBounds(0, 0, size, size)
+                compoundDrawablePadding = context.dp(if (arrowId == 0) 6 else 2)
+                setCompoundDrawablesRelative(null, null, arrow, null)
+                header.addView(this, LayoutParams(0, LayoutParams.WRAP_CONTENT, 1f))
+            }
+        }
+    }
+
+    private fun finishSections() {
+        if (childCount > nextSection) removeViews(nextSection, childCount - nextSection)
+    }
 
     /**
      * 融合设备中心各版本的字号和字体可能变化，优先继承当前宿主卡片的标题样式。
@@ -121,7 +173,7 @@ internal class HuaweiFreeClip2AudioControlsView(
         customSoundEffects: List<HuaweiEqualizerPreset> = emptyList(),
         selectedCustomSoundEffectId: Int? = null,
     ) {
-        removeAllViews()
+        nextSection = 0
         setPadding(
             context.dp(if (compact) 6 else 12),
             context.dp(6),
@@ -190,7 +242,6 @@ internal class HuaweiFreeClip2AudioControlsView(
                 darkSurface = darkSurface,
                 showTitle = showSoundEffectTitle,
                 hostGlassStyle = compact,
-                horizontallyScrollable = visibleSoundEffects.size > 4,
                 reselectableIndices = setOf(
                     FreeClip2SoundEffect.entries.indexOf(FreeClip2SoundEffect.CUSTOM),
                 ),
@@ -199,8 +250,9 @@ internal class HuaweiFreeClip2AudioControlsView(
                         FreeClip2SoundEffect.CUSTOM -> showCustomSoundEffectMenu(
                             anchor = anchor,
                             presets = customSoundEffects,
-                            selectedId = selectedCustomSoundEffectId,
+                            selectedId = selectedCustomSoundEffectId.takeIf { soundEffect == FreeClip2SoundEffect.CUSTOM },
                             emptyLabel = labels.soundEffectCustomEmpty,
+                            darkSurface = darkSurface,
                         )
                         null -> Unit
                         else -> onSoundEffectSelected(effect)
@@ -214,6 +266,7 @@ internal class HuaweiFreeClip2AudioControlsView(
                 }
             }
         }
+        finishSections()
     }
 
     fun renderBuiltInSoundEffects(
@@ -221,25 +274,35 @@ internal class HuaweiFreeClip2AudioControlsView(
         options: List<BuiltInSoundEffectOption>,
         title: String,
         customTitle: String,
+        customPresets: List<HuaweiEqualizerPreset>,
+        emptyLabel: String,
         darkSurface: Boolean,
-        compact: Boolean,
     ) {
-        removeAllViews()
-        setPadding(
-            context.dp(if (compact) 6 else 12),
-            context.dp(6),
-            context.dp(if (compact) 6 else 12),
-            context.dp(10),
-        )
-        addSelector(
-            title = if (selectedId in 0x64..0x66) "$title · $customTitle" else title,
+        nextSection = 0
+        val custom = selectedId in 0x64..0x66
+        val selectedName = customPresets.firstOrNull { it.id == selectedId }?.name
+        val section = addSelector(
+            title = title,
             labels = options.map(BuiltInSoundEffectOption::label),
             selectedIndex = options.indexOfFirst { it.id == selectedId },
             darkSurface = darkSurface,
-            hostGlassStyle = compact,
+            hostGlassStyle = true,
         ) { index ->
             options.getOrNull(index)?.id?.let(onBuiltInSoundEffectSelected)
         }
+        section.heading.setPaddingRelative(context.dp(6), 0, 0, 0)
+        section.customAction.apply {
+            val label = selectedName?.takeIf { custom && it.isNotBlank() } ?: customTitle
+            if (text != label) text = label
+            isSelected = custom
+            contentDescription = if (label == customTitle) label else "$customTitle · $label"
+            setTextColor(section.selector.optionTextColor(custom, darkSurface, hostAccentColor))
+            compoundDrawablesRelative[2]?.setTint(currentTextColor)
+            setOnClickListener { anchor ->
+                section.showCustomSoundEffectMenu(anchor, customPresets, selectedId, emptyLabel, darkSurface)
+            }
+        }
+        finishSections()
     }
 
     private fun addSelector(
@@ -249,80 +312,136 @@ internal class HuaweiFreeClip2AudioControlsView(
         darkSurface: Boolean,
         showTitle: Boolean = true,
         hostGlassStyle: Boolean = false,
-        horizontallyScrollable: Boolean = false,
         reselectableIndices: Set<Int> = emptySet(),
-        onSelectedWithAnchor: ((Int, View) -> Unit)? = null,
+        onSelectedWithAnchor: (Section.(Int, View) -> Unit)? = null,
         onSelected: (Int) -> Unit,
-    ) {
-        if (showTitle) {
-            addView(
-                TextView(context).apply {
-                    text = title
-                    val inheritedStyle = sectionTitleStyle
-                    if (inheritedStyle != null) {
-                        inheritedStyle.applyTo(this)
-                    } else {
-                        typeface = Typeface.create(Typeface.DEFAULT, Typeface.BOLD)
-                        setTextSize(TypedValue.COMPLEX_UNIT_SP, 13f)
-                        setTextColor(titleColor(darkSurface))
-                    }
-                    setPadding(context.dp(6), context.dp(7), context.dp(6), context.dp(6))
-                },
-                LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT),
-            )
+    ): Section {
+        val section = getChildAt(nextSection++) as? Section ?: Section(context).also {
+            addView(it, LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.WRAP_CONTENT))
         }
-        addView(
-            HuaweiAncSubModeSelectorView(context, onSelected).apply {
-                this.onSelectedWithAnchor = onSelectedWithAnchor
-                render(
-                    options = labels.mapIndexed { index, label ->
-                        HuaweiAncSubModeSelectorView.Option(
-                            value = index,
-                            label = label,
-                            reselectable = index in reselectableIndices,
-                        )
-                    },
-                    selectedValue = selectedIndex,
-                    darkSurface = darkSurface,
-                    appearance = if (hostGlassStyle) {
-                        HuaweiAncSubModeSelectorView.Appearance.HOST_GLASS
-                    } else {
-                        HuaweiAncSubModeSelectorView.Appearance.MODULE
-                    },
-                    accentColor = hostAccentColor,
-                    horizontallyScrollable = horizontallyScrollable,
-                )
+        section.header.visibility = if (showTitle) VISIBLE else GONE
+        section.heading.apply {
+            if (text != title) text = title
+            val style = sectionTitleStyle
+            if (style != null) {
+                style.applyTo(this)
+            } else {
+                typeface = Typeface.create("sans-serif-medium", Typeface.NORMAL)
+                setTextSize(TypedValue.COMPLEX_UNIT_SP, if (hostGlassStyle) 14f else 16f)
+                setTextColor(titleColor(darkSurface))
+            }
+        }
+        section.select = onSelected
+        section.selector.onSelectedWithAnchor = onSelectedWithAnchor?.let { action ->
+            { index, anchor -> action(section, index, anchor) }
+        }
+        section.selector.render(
+            options = labels.mapIndexed { index, label ->
+                HuaweiAncSubModeSelectorView.Option(index, label, index in reselectableIndices)
             },
-            LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT),
+            selectedValue = selectedIndex,
+            darkSurface = darkSurface,
+            accentColor = hostAccentColor,
         )
+        return section
     }
 
-    private fun showCustomSoundEffectMenu(
+    override fun onDetachedFromWindow() {
+        presetMenu?.dismiss()
+        super.onDetachedFromWindow()
+    }
+
+    private fun Section.showCustomSoundEffectMenu(
         anchor: View,
         presets: List<HuaweiEqualizerPreset>,
         selectedId: Int?,
         emptyLabel: String,
+        darkSurface: Boolean,
     ) {
         val callback = onCustomSoundEffectSelected ?: return
-        val validPresets = presets.sortedBy(HuaweiEqualizerPreset::id)
-        PopupMenu(context, anchor, Gravity.END).apply {
-            if (validPresets.isEmpty()) {
-                menu.add(emptyLabel).isEnabled = false
-            } else {
-                validPresets.forEachIndexed { index, preset ->
-                    menu.add(1, preset.id, index, preset.name).apply {
-                        isCheckable = true
-                        isChecked = preset.id == selectedId
-                    }
-                }
-                menu.setGroupCheckable(1, true, true)
-                setOnMenuItemClickListener { item ->
-                    validPresets.firstOrNull { it.id == item.itemId }
-                        ?.let(callback)
-                    true
+        if (!anchor.isAttachedToWindow || !anchor.isShown || presetMenu?.isShowing == true) return
+        val accent = selector.optionTextColor(true, darkSurface, hostAccentColor)
+        val normal = selector.optionTextColor(false, darkSurface, hostAccentColor)
+        val inset = context.dp(6)
+        val rows = LinearLayout(context).apply {
+            orientation = VERTICAL
+            setPadding(inset, inset, inset, inset)
+        }
+        val scroll = ScrollView(context).apply {
+            overScrollMode = OVER_SCROLL_NEVER
+            addView(rows, ViewGroup.LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.WRAP_CONTENT))
+        }
+        val popup = PopupWindow(scroll, LayoutParams.WRAP_CONTENT, LayoutParams.WRAP_CONTENT, true).apply {
+            setBackgroundDrawable(GradientDrawable().apply {
+                cornerRadius = context.dp(16).toFloat()
+                setColor(if (darkSurface) Color.rgb(46, 46, 49) else Color.WHITE)
+            })
+            elevation = context.dp(11).toFloat()
+            isOutsideTouchable = true
+            setIsClippedToScreen(true)
+            setOnDismissListener { if (presetMenu === this) presetMenu = null }
+        }
+        if (presets.isEmpty()) {
+            rows.addView(TextView(context).apply {
+                text = emptyLabel
+                gravity = Gravity.CENTER
+                minHeight = context.dp(50)
+                setPadding(inset * 2, inset, inset * 2, inset)
+                setTextSize(TypedValue.COMPLEX_UNIT_SP, 14f)
+                setTextColor(normal)
+            })
+        }
+        presets.sortedBy(HuaweiEqualizerPreset::id).forEach { preset ->
+            val selected = preset.id == selectedId
+            val row = LinearLayout(context).apply {
+                gravity = Gravity.CENTER_VERTICAL
+                minimumHeight = context.dp(50)
+                setPaddingRelative(context.dp(14), context.dp(9), context.dp(14), context.dp(9))
+                background = selector.segmentBackground(selected, darkSurface, accent)
+                isSelected = selected
+                isFocusable = true
+                contentDescription = preset.name
+                setOnClickListener {
+                    popup.dismiss()
+                    if (!selected && anchor.isAttachedToWindow) callback(preset)
                 }
             }
-            show()
+            row.addView(TextView(context).apply {
+                text = preset.name
+                maxLines = 2
+                ellipsize = TextUtils.TruncateAt.END
+                setTextSize(TypedValue.COMPLEX_UNIT_SP, 16f)
+                setTextColor(if (selected) accent else normal)
+                if (selected) typeface = Typeface.create("sans-serif-medium", Typeface.NORMAL)
+            }, LayoutParams(0, LayoutParams.WRAP_CONTENT, 1f))
+            row.addView(TextView(context).apply {
+                text = "\u2713"
+                setTextColor(accent)
+                setTextSize(TypedValue.COMPLEX_UNIT_SP, 18f)
+                importantForAccessibility = IMPORTANT_FOR_ACCESSIBILITY_NO
+                visibility = if (selected) VISIBLE else INVISIBLE
+            }, LayoutParams(LayoutParams.WRAP_CONTENT, LayoutParams.WRAP_CONTENT).apply {
+                marginStart = context.dp(12)
+            })
+            rows.addView(row, LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.WRAP_CONTENT))
+        }
+
+        // 使用宿主下拉菜单的尺寸范围，靠近屏幕边缘时限制高度，避免撑开详情卡片。
+        val maxWidth = minOf(width, context.dp(288))
+        val maxHeight = minOf(popup.getMaxAvailableHeight(anchor, inset), context.dp(416))
+        if (maxWidth <= 0 || maxHeight <= 0) return
+        scroll.minimumWidth = minOf(context.dp(200), maxWidth)
+        scroll.measure(
+            MeasureSpec.makeMeasureSpec(maxWidth, MeasureSpec.AT_MOST),
+            MeasureSpec.makeMeasureSpec(maxHeight, MeasureSpec.AT_MOST),
+        )
+        popup.width = scroll.measuredWidth
+        popup.height = scroll.measuredHeight
+        try {
+            popup.showAsDropDown(anchor, 0, inset, Gravity.END)
+            presetMenu = popup
+        } catch (_: WindowManager.BadTokenException) {
+            // 融合中心可能在触摸抬起时已收起。
         }
     }
 

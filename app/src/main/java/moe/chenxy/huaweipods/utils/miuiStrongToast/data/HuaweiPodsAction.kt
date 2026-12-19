@@ -14,6 +14,7 @@ object HuaweiPodsAction {
     const val EXTRA_FREECLIP2_AUDIO_CONFIRMED = "freeclip2_audio_confirmed"
     const val EXTRA_HUAWEI_EQUALIZER_SELECTED_ID = "huawei_equalizer_selected_id"
     const val EXTRA_HUAWEI_EQUALIZER_CONFIRMED = "huawei_equalizer_confirmed"
+    const val EXTRA_ACTIVE_CODEC = "active_a2dp_codec"
     const val EXTRA_HUAWEI_LOW_LATENCY_ENABLED = "huawei_low_latency_enabled"
     const val EXTRA_HUAWEI_LOW_LATENCY_WRITE_SUCCESS = "huawei_low_latency_write_success"
     const val EXTRA_FREECLIP2_BRIDGE_NONCE = "freeclip2_bridge_nonce"

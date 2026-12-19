@@ -1,0 +1,2 @@
+-keep class io.github.wxxsfxyzm.codecinjector.core.PortRuntime { *; }
+-keep class io.github.wxxsfxyzm.codecinjector.l2hc.L2hcNative { *; }

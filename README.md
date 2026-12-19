@@ -23,9 +23,11 @@ QQ群 `1022359908`
 
 HuaweiPods 是一个面向小米 / Redmi HyperOS 设备的 Xposed 模块，将华为耳机接入系统蓝牙详情页、连接弹窗、超级岛与融合设备中心。
 
-> 当前接入下列 21 个型号（含 FreeClip 2 典藏版），所有型号使用同一个 APK。1.9.3 新增 FreeBuds Pro 2 适配；FreeBuds Pro 2 和 FreeBuds 4 的实机验证范围见各自说明。
+> 当前接入下列 21 个型号（含 FreeClip 2 典藏版），所有型号使用同一个 APK。FreeBuds Pro 2 和 FreeBuds 4 的实机验证范围见各自说明。
 
-1.9.4 新增可选的开盖底部弹窗，连接时查看设备图片与电量，默认关闭；完善连续连接不同设备及热重载时的弹窗处理。感谢 [@gjwjy](https://github.com/gjwjy) 贡献 [PR #18](https://github.com/Nshpiter/HuaweiPods/pull/18)。见[更新说明](https://github.com/Nshpiter/HuaweiPods/releases/tag/26-1.9.4)。
+1.9.5 新增官方连接动画、FreeBuds 6i 音质优先与双设备设置，优化融合设备中心的降噪和自定义音效菜单，校正 FreeBuds 7i 降噪与通透档位。见[更新说明](https://github.com/Nshpiter/HuaweiPods/releases/tag/27-1.9.5)。
+
+**L2HC（实验性）**：1.9.5 正式版已内置 AAC / L2HC 切换、码率选择和手机端固定声场，仅在小米 HyperOS 4、Android 17、ARM64、4 KB 内存页环境启用。已在 Redmi K70 移植系统搭配 FreeBuds 6i 上验证切换。请停用独立 CodecInjector，更新后重启手机，在耳机详情的「蓝牙音频编码」中切换。
 
 ## 支持型号
 
@@ -37,7 +39,7 @@ HuaweiPods 是一个面向小米 / Redmi HyperOS 设备的 Xposed 模块，将�
 | HUAWEI FreeBuds 5 | 电量、降噪 / 关闭与状态回读、智慧动态 / 轻度 / 均衡三档降噪、佩戴检测、4 种官方音效、高清音质与低时延自动保持；手势设置待补充 |
 | HUAWEI FreeBuds 5i | 电量、通透 / 降噪 / 关闭与状态回读、智慧动态 / 轻度 / 均衡 / 深度四档降噪、左右耳双击、佩戴检测、4 种官方音效、高清音质、低时延自动保持与官方配色图片；长按和滑动设置待补充 |
 | HUAWEI FreeBuds SE 4 ANC | 电量、通透 / 降噪 / 关闭与状态回读、智慧动态 / 轻度 / 均衡 / 深度四档降噪（智慧动态待实机对照）、防风噪、4 种官方音效、10 段自定义均衡器、低时延自动保持与官方配色图片；手势设置待补充 |
-| HUAWEI FreeBuds 6i | 电量、通透 / 降噪 / 关闭与状态回读、4 档降噪、通透人声模式、双击 / 三击手势、4 种官方音效、10 段自定义均衡器、低时延设置保存与重连自动应用、融合设备中心同步与专属图片 |
+| HUAWEI FreeBuds 6i | 电量、通透 / 降噪 / 关闭与状态回读、4 档降噪、通透人声模式、双击 / 三击手势、4 种官方音效、10 段自定义均衡器、音质优先、双设备连接、当前蓝牙编码、低时延设置保存与重连自动应用、融合设备中心同步与专属图片 |
 | HUAWEI FreeBuds 6 | 电量与官方配色图片、降噪 / 关闭及 3 档降噪回读、部分音效、自适应音量、佩戴检测、掉落提醒、盒提示音、低时延回读与重连自动应用；[协议与测试范围](docs/FREEBUDS6_ADAPTATION.md) |
 | HUAWEI FreeBuds Pro 3 | 电量、三态控制与状态回读、4 档降噪、通透人声模式、长按 / 捏合 / 滑动手势与低时延自动保持 |
 | HUAWEI FreeBuds Pro 2 | 电量与官方配色图片、三态控制与回读、4 档降噪、人声通透、6 种音效与 10 段均衡器、长按 / 捏合 / 滑动、佩戴检测、高清音质、双设备连接、低时延自动保持；[适配范围与验证情况](docs/FREEBUDS_PRO2_ADAPTATION.md) |
@@ -62,6 +64,8 @@ HuaweiPods 是一个面向小米 / Redmi HyperOS 设备的 Xposed 模块，将�
 - 在系统蓝牙详情页显示电量及机型支持的控制项
 - 接入 HyperOS 连接弹窗和超级岛
 - 设置可开启“开盖底部弹窗”，默认关闭；设备连接时显示图片与电量，约 6 秒后自动收起，也可手动关闭
+- 按机型与配色缓存官方连接动画；兼容普通和透明视频，资源未就绪时显示静态图，自定义主图优先
+- FreeBuds 6i 和 FreeClip 2 可在融合设备中心直接选择已保存的自定义音效
 - 可分别控制锁屏耳机通知与超级岛通知
 - 通知可打开模块弹窗、系统设置或华为智慧音频；模块弹窗可直接切换低时延
 - 耳机通知与超级岛优先显示系统蓝牙设置中的设备名称，连接期间改名会同步更新；机型识别仍使用原始信息与地址绑定
@@ -93,12 +97,13 @@ HuaweiPods 是一个面向小米 / Redmi HyperOS 设备的 Xposed 模块，将�
    - `com.android.settings`
    - `com.milink.service`
    - `com.xiaomi.bluetooth`
-   - `com.huawei.smartaudio`（已安装时，用于 FreeClip 2 空间音频与自定义音效同步）
 
 4. 在 HuaweiPods 内重启相关作用域，或重启手机。
 5. 连接设备后，即可在 HuaweiPods、蓝牙详情页、超级岛或融合设备中心查看已接入能力。现代型号会直接读取设备标识；改名设备或旧协议型号识别失败时，再在 HuaweiPods 中选择一次真实型号。
 
-正式版不需要安装或运行华为智慧音频来获取图片：现代型号由蓝牙协议直接确认机型与配色，旧协议型号可在图片设置中检索华为官方配色并手动确认。下载失败时始终回退到已有缓存或内置图，不会猜测默认配色。
+需要同步 FreeClip 2 空间音频或自定义音效时，可在 LSPosed 中手动勾选华为智慧音频（`com.huawei.smartaudio`），再重新打开智慧音频。HuaweiPods 的“重启作用域”默认不勾选它。
+
+正式版直接从华为官方 CDN 获取图片。现代型号由蓝牙协议确认机型与配色，旧协议型号可在图片设置中检索并确认官方配色。下载失败时使用已有缓存或内置图。
 
 融合设备中心低时延卡片只在已验证的旧版宿主中启用，并可在 HuaweiPods 设置中关闭；HyperOS 4 请从模块弹窗或详情页操作。1.8.3 修复了 FreeBuds 6i 等机型在弹窗内写入成功后设置未保存、再次打开又显示关闭的问题。现有协议没有可靠的低时延状态回读，界面显示最近一次成功写入且会在重连时恢复的设置，不代表耳机主动上报的实时状态；耳机端效果仍需实机验证。
 
@@ -117,17 +122,19 @@ HuaweiPods 是一个面向小米 / Redmi HyperOS 设备的 Xposed 模块，将�
 ## 构建
 
 ```bash
-# 正式版（LSPosed API 102）
+# 仅构建 Java / Kotlin 部分（不含 L2HC）
 ./gradlew :app:assembleRelease
 
 # 协议采集与调试版（LSPosed API 101，包含采集界面）
 ./gradlew :app:assembleDebug
 ```
 
-`release` 的图片识别不依赖华为智慧音频；仅在智慧音频本来就在运行时，注入一个 FreeClip 2 空间音频同步桥，不会主动启动或保活它，并使用 LSPosed API 102（含自动热重载元数据）。`debug` 仍固定使用 API 101，另外包含面向适配工作的智慧音频协议采集功能。两者使用相同应用 ID，无法同时安装。
+包含 L2HC 的正式版构建见 [构建说明](https://github.com/Nshpiter/HuaweiPods/tree/main/tools/l2hc)。正式版使用 LSPosed API 102。已加载 L2HC 的蓝牙和设置进程需要重启才能更新，其他作用域保留热重载入口。`debug` 使用 API 101，包含智慧音频协议采集功能，与正式版使用相同应用 ID。
 
 ## 致谢
 
+- [CodecInjectorL2HC](https://github.com/LostMyMind/CodecInjectorL2HC) 与 [l2hc-android-cleanroom](https://github.com/LostMyMind/l2hc-android-cleanroom)（[L2HC 版源码与构建说明](https://github.com/Nshpiter/HuaweiPods/tree/main/tools/l2hc)）
+- [@gjwjy](https://github.com/gjwjy) 贡献开盖底部弹窗（[PR #18](https://github.com/Nshpiter/HuaweiPods/pull/18)）
 - [OppoPods](https://github.com/1812z/OppoPods) by 1812z（HuaweiPods 初始适配来源）
 - [OppoPods](https://github.com/Leaf-lsgtky/OppoPods) by Leaf-lsgtky（上游原始项目）
 - [HyperPods](https://github.com/Art-Chen/HyperPods) by Art_Chen（HyperOS 耳机接入参考）

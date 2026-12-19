@@ -18,9 +18,11 @@
 
 HuaweiPods is an Xposed module for Xiaomi HyperOS. It integrates supported Huawei audio devices with the system headset popup, Super Island, Fusion Device Center, and Bluetooth detail page.
 
-One APK supports the 21 models below, including FreeClip 2 Collector Edition. Version 1.9.3 adds FreeBuds Pro 2 support; see the model-specific notes for device verification of FreeBuds Pro 2 and FreeBuds 4.
+One APK supports the 21 models below, including FreeClip 2 Collector Edition. See the model-specific notes for device verification of FreeBuds Pro 2 and FreeBuds 4.
 
-Version 1.9.4 adds an optional bottom connection popup with device images and battery levels, off by default, and improves popup handling when switching devices or restoring a hot-reload session. Thanks to [@gjwjy](https://github.com/gjwjy) for [PR #18](https://github.com/Nshpiter/HuaweiPods/pull/18). See the [release notes](https://github.com/Nshpiter/HuaweiPods/releases/tag/26-1.9.4) (Chinese).
+Version 1.9.5 adds official connection animations and audio quality and dual-device settings for FreeBuds 6i. It also improves the Fusion Device Center sound menu and corrects ANC and transparency level mappings for FreeBuds 7i. See the [release notes](https://github.com/Nshpiter/HuaweiPods/releases/tag/27-1.9.5) (Chinese).
+
+**Experimental L2HC** is built into 1.9.5. It adds AAC/L2HC switching, bitrate controls and a fixed sound field on the phone. It requires Xiaomi HyperOS 4, Android 17, ARM64 and 4 KB memory pages. Switching was tested on a Redmi K70 running a ported ROM with FreeBuds 6i. Disable standalone CodecInjector and reboot after updating, then select the Bluetooth audio codec on the earbud detail page.
 
 ## Supported models
 
@@ -32,7 +34,7 @@ Version 1.9.4 adds an optional bottom connection popup with device images and ba
 | HUAWEI FreeBuds 5 | Battery, ANC/off readback, Smart/Light/Balanced ANC levels, wear detection, four official sound presets, high-quality audio and low-latency auto-apply; gesture settings remain pending |
 | HUAWEI FreeBuds 5i | Battery, transparency/ANC/off readback, Smart/Light/Balanced/Deep ANC levels, left/right double-tap, wear detection, four official sound presets, high-quality audio, low-latency auto-apply, and official color images; long-press and swipe settings remain pending |
 | HUAWEI FreeBuds SE 4 ANC | Battery, transparency/ANC/off readback, Smart/Light/Balanced/Deep ANC levels (Smart requires device comparison), wind-noise reduction, four official sound presets, a 10-band custom EQ, low-latency auto-apply, and official color images; gesture settings remain pending |
-| HUAWEI FreeBuds 6i | Battery, transparency/ANC/off readback, four ANC levels, voice transparency, double/triple-tap gestures, four official sound presets, a 10-band custom EQ, saved low-latency preference with reconnect auto-apply, Fusion Device Center synchronization, and dedicated images |
+| HUAWEI FreeBuds 6i | Battery, transparency/ANC/off readback, four ANC levels, voice transparency, double/triple-tap gestures, four official sound presets, a 10-band custom EQ, audio quality priority, dual-device connection, current Bluetooth codec, saved low-latency preference with reconnect auto-apply, Fusion Device Center synchronization, and dedicated images |
 | HUAWEI FreeBuds 6 | Battery and official color images, ANC/off with three ANC levels and readback, selected sound presets, adaptive volume, wear detection, drop reminder, case sounds, low-latency readback and reconnect auto-apply; [protocol and validation scope](docs/FREEBUDS6_ADAPTATION.md) (Chinese) |
 | HUAWEI FreeBuds Pro 3 | Battery, three-mode control and readback, four ANC levels, voice transparency, long-press/pinch/swipe gestures, and low-latency auto-apply |
 | HUAWEI FreeBuds Pro 2 | Battery and official color images, three-mode control/readback, four ANC levels, enhanced voices, six sound presets and 10-band EQ, hold/pinch/swipe gestures, wear detection, high-quality audio, dual connection, and low-latency auto-apply; [scope and verification](docs/FREEBUDS_PRO2_ADAPTATION.md) (Chinese) |
@@ -58,6 +60,8 @@ The table lists currently integrated capabilities. Unlisted official features sh
 - **System Bluetooth detail page** integration for battery and controls supported by the selected model.
 - **Super Island / popup** status display and quick ANC controls.
 - An optional bottom connection popup shows the device image and battery levels. It is off by default and dismisses automatically after about six seconds or manually.
+- Official connection animations are cached by model and color. Both standard and transparent videos are supported. Static images are used when animations are unavailable; custom main images take priority.
+- Select saved custom EQ presets directly in Fusion Device Center on FreeBuds 6i and FreeClip 2.
 - Independent switches for lock-screen headset notifications and all Super Island notifications.
 - Notification taps can open the module popup, system settings, or Huawei Smart Audio; verified models can toggle low latency in the popup.
 - Notifications and Super Island prefer the name saved in system Bluetooth settings and update when renamed while connected. Model identification still uses the original device information and address binding.
@@ -86,11 +90,12 @@ The table lists currently integrated capabilities. Unlisted official features sh
    - `com.android.settings`
    - `com.milink.service`
    - `com.xiaomi.bluetooth`
-   - `com.huawei.smartaudio` (when installed, for FreeClip 2 spatial-audio and custom-EQ synchronization)
 4. Reboot the phone, or restart the scoped apps from HuaweiPods.
 5. Connect a supported device and view its integrated capabilities in HuaweiPods, Super Island, Fusion Device Center, or the system Bluetooth detail page. Modern models are identified from their protocol identity; if a renamed or legacy device is not identified, select its actual model once in HuaweiPods.
 
-The release build no longer needs to install, run, or hook HUAWEI AI Life Audio for official images. Modern models provide the model and color identity over Bluetooth; legacy models can browse the verified Huawei color catalog in the image settings and ask the user to confirm once. Failures always fall back to cached or bundled images and never guess the default color.
+For FreeClip 2 spatial audio or custom EQ sync, manually select HUAWEI Audio Connect (`com.huawei.smartaudio`) in LSPosed and reopen it. HuaweiPods leaves this app unchecked by default in the restart dialog.
+
+The release build downloads images directly from Huawei's CDN. Modern models report their model and color over Bluetooth. For older models, select the official color in image settings. If a download fails, HuaweiPods uses a cached or bundled image.
 
 The Fusion Device Center low-latency card is enabled only on verified legacy hosts and can be disabled in HuaweiPods settings; on HyperOS 4, use the module popup or detail page instead. Version 1.8.3 fixes a popup issue where a successful FreeBuds 6i low-latency write was not saved and the switch appeared off when reopened. Because the protocol has no reliable readback for this setting, the UI shows the last successful write that will be reapplied after reconnection rather than a live device-reported state. The effect on the earbuds still needs device testing.
 
@@ -104,6 +109,8 @@ Internal package names, broadcast actions, configuration names, and the public a
 
 ## Credits
 
+- [CodecInjectorL2HC](https://github.com/LostMyMind/CodecInjectorL2HC) and [l2hc-android-cleanroom](https://github.com/LostMyMind/l2hc-android-cleanroom) ([L2HC sources and build instructions](https://github.com/Nshpiter/HuaweiPods/tree/main/tools/l2hc)).
+- [@gjwjy](https://github.com/gjwjy) contributed the bottom connection popup ([PR #18](https://github.com/Nshpiter/HuaweiPods/pull/18)).
 - [OppoPods](https://github.com/1812z/OppoPods) by 1812z — the initial adaptation source for HuaweiPods.
 - [OppoPods](https://github.com/Leaf-lsgtky/OppoPods) by Leaf-lsgtky — the original upstream OppoPods project.
 - [HyperPods](https://github.com/Art-Chen/HyperPods) by Art_Chen — original HyperOS headset integration ideas.

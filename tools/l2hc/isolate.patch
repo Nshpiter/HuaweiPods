@@ -1,0 +1,303 @@
+diff --git a/codec-l2hc/src/main/java/io/github/wxxsfxyzm/codecinjector/l2hc/L2hcNative.java b/codec-l2hc/src/main/java/io/github/wxxsfxyzm/codecinjector/l2hc/L2hcNative.java
+--- a/codec-l2hc/src/main/java/io/github/wxxsfxyzm/codecinjector/l2hc/L2hcNative.java
++++ b/codec-l2hc/src/main/java/io/github/wxxsfxyzm/codecinjector/l2hc/L2hcNative.java
+@@ -5,2 +5,3 @@
+ final class L2hcNative {
++    static native boolean nativeSpatial(boolean enabled);
+     private L2hcNative() {
+diff --git a/codec-l2hc/src/main/cpp/l2hc_interface.cpp b/codec-l2hc/src/main/cpp/l2hc_interface.cpp
+index 0a47697..3767f61 100644
+--- a/codec-l2hc/src/main/cpp/l2hc_interface.cpp
++++ b/codec-l2hc/src/main/cpp/l2hc_interface.cpp
+@@ -14,4 +14,6 @@
+ #include "l2hc_packet.h"
+ #include "l2hc_vendor.h"
++#include "spatial.h"
++#include "adaptive_rate.h"
+ #include "port_api.h"
+
+@@ -51,12 +53,4 @@ uint32_t g_ladder_size = 0;
+ uint64_t g_last_emit_us = 0;
+
+-// 自适应（档位 0）调参。源每 slot 写 10 ms 帧；一次 AVDT_WriteReq 失败
+-// 意味着 ACL 写路径拥塞。持续失败就快速降档，长时间无失败才升一档。
+-//
+-constexpr uint32_t kAbrEvalMs = 1000;      // 每秒评估一次失败差值
+-constexpr uint32_t kAbrDownFails = 3;      // 窗口内 >=3 次失败 => 降档
+-constexpr uint32_t kAbrUpTicks = 30;       // 30 秒零失败才允许升档
+-constexpr uint64_t kAbrCooldownUs = 60ULL * 1000 * 1000;  // 降档后 60 秒冷却
+-
+ // 阶梯没建起来（还没有协商结果）时的兜底：参考抓包的 320 kbps。
+ constexpr uint32_t kFallbackBitrate = 320;
+@@ -169,8 +163,8 @@ uint32_t quality_mode = 0;  // 原子：由控制线程写
+ uint32_t active_bitrate = kFallbackBitrate;  // 原子
+ uint32_t ladder_index = 0;                   // g_ladder 的索引
+-uint32_t abr_last_fail;                 // 上次评估时的 enqueue_fail() 快照
+-uint64_t abr_last_eval;                 // 上次评估的单调时间
+-uint32_t abr_clean_ticks;               // 连续无写失败的 1 秒窗口数
+-uint64_t abr_last_down;                 // 上次降档的时间
++uint32_t applied_mode;
++uint64_t retry_after;
++size_t transmit_queue;
++hp::AdaptiveRate adaptive;
+
+ uint64_t now_us() {
+@@ -190,58 +184,43 @@ void reset() {
+     catchup_frames = 0;
+     faulted = false;
+-    abr_last_eval = 0;
+-    abr_last_fail = 0;
+-    abr_clean_ticks = 0;
+-    abr_last_down = 0;
++    adaptive = {};
++    retry_after = 0;
++    transmit_queue = 0;
++    hp::reset();
++    __atomic_store_n(&g_last_emit_us, 0, __ATOMIC_RELAXED);
+     packets.reset();
+ }
+
+-// 把一个码率应用到活编码器。由 init()、ABR tick 和 set_quality_mode() 调用。
+-// 在任何帧边界都安全：只有压缩帧长度变化，PCM 块大小和 MTU 不变。
+-//
+-void apply_bitrate(uint32_t kbps) {
+-    // 编码器还没初始化时（frame_samples == 0）不要去配置 vendor 编码器：
+-    // 那是 Java 层在建立连接前设置质量档位，采样率与帧长都还不完整，
+-    // vendor 会直接拒绝。init() 之后会用同样的码率正式配置一次。
+-    bool ok = (vendor_ready() && frame_samples != 0)
+-            ? vendor_configure(sample_rate, kBits, kChannels, frame_samples,
+-                               static_cast<int>(kbps))
+-            : true;
+-    if (ok) __atomic_store_n(&active_bitrate, kbps, __ATOMIC_RELAXED);
+-    info("l2hc_bitrate", static_cast<int>(kbps), static_cast<int>(ladder_index));
+-}
+-
+-// 自适应模式（0）：ACL 写路径拥塞时沿阶梯降档，长时间干净才升一档。
+-// 固定档位不受影响。
+-void abr_evaluate(uint64_t now) {
++// 只在编码线程的帧边界重配。界面查询或重复设置同一档位不会重置自适应。
++void update_rate(uint64_t now) {
++    if (now < retry_after) return;
+     const uint32_t mode = __atomic_load_n(&quality_mode, __ATOMIC_RELAXED);
+-    if (mode != 0) return;
+-    if (abr_last_eval == 0) {
+-        abr_last_eval = now;
+-        abr_last_fail = packets.enqueue_fail();
+-        return;
+-    }
+-    if (now - abr_last_eval < kAbrEvalMs * 1000) return;
+-    const uint32_t fails = packets.enqueue_fail();
+-    const uint32_t delta = fails >= abr_last_fail ? fails - abr_last_fail : 0;
+-    abr_last_eval = now;
+-    abr_last_fail = fails;
+-    if (delta >= kAbrDownFails) {
+-        abr_clean_ticks = 0;
+-        if (ladder_index + 1 < g_ladder_size) {
+-            ++ladder_index;
+-            abr_last_down = now;
+-            apply_bitrate(g_ladder[ladder_index]);
+-        }
+-    } else if (delta == 0) {
+-        if (++abr_clean_ticks >= kAbrUpTicks &&
+-            (now - abr_last_down) >= kAbrCooldownUs && ladder_index > 0) {
+-            --ladder_index;
+-            abr_clean_ticks = 0;
+-            apply_bitrate(g_ladder[ladder_index]);
+-        }
++    const bool changed = mode != applied_mode;
++    uint32_t index = 0;
++    uint32_t kbps;
++    if (changed) {
++        kbps = bitrate_for_mode(mode);
+     } else {
+-        abr_clean_ticks = 0;  // 少量失败：保持，既不升也不降
++        if (mode != 0 || g_ladder_size < 2) return;
++        const auto step = adaptive.sample(now, transmit_queue, packets.enqueue_fail());
++        if (step == hp::AdaptiveRate::Down && ladder_index + 1 < g_ladder_size) {
++            index = ladder_index + 1;
++        } else if (step == hp::AdaptiveRate::Up && ladder_index > 0) {
++            index = ladder_index - 1;
++        } else {
++            return;
++        }
++        kbps = g_ladder[index];
+     }
++    if (kbps != __atomic_load_n(&active_bitrate, __ATOMIC_RELAXED) &&
++        !vendor_configure(sample_rate, kBits, kChannels, frame_samples, static_cast<int>(kbps))) {
++        retry_after = now + 1000000;
++        return;
++    }
++    if (changed) adaptive = {};
++    ladder_index = index;
++    applied_mode = mode;
++    __atomic_store_n(&active_bitrate, kbps, __ATOMIC_RELAXED);
++    info("l2hc_bitrate", static_cast<int>(kbps), static_cast<int>(transmit_queue));
+ }
+
+@@ -292,5 +271,6 @@ void init(const port::PeerParams* peer, void* codec, Read read, Enqueue write) {
+     build_ladder(codec_bitrate_mask(codec));
+     build_display();
+-    const uint32_t bitrate = bitrate_for_mode(__atomic_load_n(&quality_mode, __ATOMIC_RELAXED));
++    applied_mode = __atomic_load_n(&quality_mode, __ATOMIC_RELAXED);
++    const uint32_t bitrate = bitrate_for_mode(applied_mode);
+     if (!vendor_configure(sample_rate, static_cast<int>(kBits), static_cast<int>(kChannels),
+                           static_cast<int>(frame_samples), static_cast<int>(bitrate))) {
+@@ -348,4 +328,5 @@ void send_frames(uint64_t /*timestamp_us*/) {
+     if (due > 4) due = 4;  // 限制单次回调的补帧量
+
++    update_rate(now);
+     uint32_t emitted = 0;
+     for (uint32_t i = 0; i < due; ++i) {
+@@ -363,4 +344,5 @@ void send_frames(uint64_t /*timestamp_us*/) {
+
+         alignas(8) uint8_t out[kMaxFrameBytes];
++        hp::render(pcm, frame_samples, sample_rate);
+         const int size = vendor_encode(pcm, block_bytes, out, sizeof(out));
+         pcm_fill = 0;
+@@ -390,10 +372,8 @@ void send_frames(uint64_t /*timestamp_us*/) {
+         if ((raw_read_logs & 0x3ff) == 0)
+             info("pacing", static_cast<int>(emitted), static_cast<int>(catchup_frames));
+-        // 自适应码率只在音频真正流动时起作用。
+-        abr_evaluate(now);
+     }
+ }
+
+-void set_transmit_queue_length(size_t) {}
++void set_transmit_queue_length(size_t length) { transmit_queue = length; }
+
+ const port::EncoderInterface kInterface{
+@@ -408,12 +388,4 @@ void set_quality_mode(uint32_t mode) {
+     const uint32_t safe = mode < kDisplayCapacity ? mode : 0U;
+     __atomic_store_n(&quality_mode, safe, __ATOMIC_RELAXED);
+-    // 当流正在播放时，开发者选项的改动应当无需重连就能听到。
+-    // 重置自适应状态并立即应用新的基准速率；下次会话 init() 也会重新应用。
+-    //
+-    ladder_index = 0;
+-    abr_clean_ticks = 0;
+-    abr_last_down = 0;
+-    abr_last_eval = 0;
+-    if (vendor_ready()) apply_bitrate(bitrate_for_mode(safe));
+ }
+
+diff --git a/codec-l2hc/src/main/cpp/l2hc_vendor.cpp b/codec-l2hc/src/main/cpp/l2hc_vendor.cpp
+index 76e2399..3a4c764 100644
+--- a/codec-l2hc/src/main/cpp/l2hc_vendor.cpp
++++ b/codec-l2hc/src/main/cpp/l2hc_vendor.cpp
+@@ -17,11 +17,2 @@ using port::info;
+
+-// 2026-12-15：外置优先、内置兜底。OSS so 换一次不用重新打包装机，
+-// 只需 root 后 cp 覆盖 /data/misc/bluetooth/ 下的 so，触发一次重连即可生效。
+-// 该目录是唯一经 LSP 探测模块在蓝牙进程内实测可 dlopen 的外部目录
+-// （目录标签 bluetooth_data_file，蓝牙域可 search；so 文件标签无关）。
+-// false = 回到纯内置（R1.2 行为），一键回退。
+-constexpr bool kExternalSoFirst = true;
+-// 与内置同名：push 外置 so 后 ABI 一致（同样的 5 个 AudioL2hcEnc* 符号）。
+-const char* const kExternalPath = "/data/misc/bluetooth/libl2hcV2.so";
+-
+ using GetSize = int (*)(uint32_t*);
+@@ -34,3 +25,3 @@ using Apply = int (*)(void*, void*);
+ // （缺符号 / 尺寸异常 / Init 非 0 即 dlclose 回退）。
+-constexpr bool kVendorValidationOn = false;
++constexpr bool kVendorValidationOn = true;
+
+@@ -50,13 +41,2 @@ VendorParams current{};
+
+-// 本模块没有 root boot 脚本（与独立 port 不同）。把
+-// so 打进 APK 的 jniLibs，从已加载模块自身的目录找它，
+-// 再回退到华为系统路径 / 独立 port 用过的路径。
+-const char* const kFallbackPaths[] = {
+-    "/system/lib64/libl2hcV2.so",
+-    "/data/misc/bluetooth/libl2hcV2.so",
+-    "/data/adb/modules/l2hc17/system/lib64/libl2hcV2.so",
+-    "/data/adb/modules/l2hc/system/lib64/libl2hcV2.so",
+-    "/data/local/tmp/libl2hcV2.so",
+-};
+-
+ // 对本 .so 里某个函数做 dladdr 能拿到加载器用的确切路径；
+@@ -157,19 +137,5 @@ bool vendor_open() {
+
+-    // 1) 外置优先：/data/misc/bluetooth/libl2hcV2.so
+-    if (kExternalSoFirst) {
+-        lib = try_open(kExternalPath, 1);
+-    }
+-    // 2) 内置兜底：app 自身 native lib 目录（base.apk!/lib/arm64-v8a）。
+-    if (!lib) {
+-        char sibling[512];
+-        if (sibling_path(sibling, sizeof(sibling))) {
+-            lib = try_open(sibling, 0);
+-        }
+-    }
+-    // 3) 仅开关关闭（回退基线）时才翻旧公共目录 / 他人模块目录；默认不进此分支。
+-    if (!kExternalSoFirst) {
+-        for (size_t i = 0; !lib && i < sizeof(kFallbackPaths) / sizeof(kFallbackPaths[0]); ++i) {
+-            lib = try_open(kFallbackPaths[i], 2);
+-        }
+-    }
++    // HuaweiPods 只加载随当前 APK 提供的编码器。
++    char sibling[512];
++    if (sibling_path(sibling, sizeof(sibling))) lib = try_open(sibling, 0);
+     if (!lib) info("l2hc_vendor_unavailable", 0, 0);
+diff --git a/codec-l2hc/src/main/java/io/github/wxxsfxyzm/codecinjector/l2hc/L2hcFeature.java b/codec-l2hc/src/main/java/io/github/wxxsfxyzm/codecinjector/l2hc/L2hcFeature.java
+index 7898067..76bb444 100644
+--- a/codec-l2hc/src/main/java/io/github/wxxsfxyzm/codecinjector/l2hc/L2hcFeature.java
++++ b/codec-l2hc/src/main/java/io/github/wxxsfxyzm/codecinjector/l2hc/L2hcFeature.java
+@@ -52,4 +52,4 @@ public final class L2hcFeature implements CodecFeature {
+     // 依旧不依赖 Settings.Global，也不重协商 codec。
+-    private static final String PREFS_NAME = "codecinjector_l2hc";
+-    private static final String PREFS_FORMER = "l2hc_port";
++    private static final String PREFS_NAME = "huaweipods_l2hc";
++    private static final String PREFS_FORMER = null;
+     private static final String PREF_QUALITY = "quality_mode";
+diff --git a/codec-l2hc/src/main/java/io/github/wxxsfxyzm/codecinjector/l2hc/L2hcSettingsQualityBridge.java b/codec-l2hc/src/main/java/io/github/wxxsfxyzm/codecinjector/l2hc/L2hcSettingsQualityBridge.java
+index 6d883ea..13709b8 100644
+--- a/codec-l2hc/src/main/java/io/github/wxxsfxyzm/codecinjector/l2hc/L2hcSettingsQualityBridge.java
++++ b/codec-l2hc/src/main/java/io/github/wxxsfxyzm/codecinjector/l2hc/L2hcSettingsQualityBridge.java
+@@ -23,5 +23,5 @@ import java.lang.reflect.Proxy;
+ final class L2hcSettingsQualityBridge {
+-    static final String ACTION_SET = "io.github.wxxsfxyzm.codecinjector.action.L2HC_QUALITY_SET";
+-    static final String ACTION_QUERY = "io.github.wxxsfxyzm.codecinjector.action.L2HC_QUALITY_QUERY";
+-    static final String ACTION_STATE = "io.github.wxxsfxyzm.codecinjector.action.L2HC_QUALITY_STATE";
++    static final String ACTION_SET = "moe.chenxy.huaweipods.action.L2HC_QUALITY_SET";
++    static final String ACTION_QUERY = "moe.chenxy.huaweipods.action.L2HC_QUALITY_QUERY";
++    static final String ACTION_STATE = "moe.chenxy.huaweipods.action.L2HC_QUALITY_STATE";
+     static final String EXTRA_MODE = "mode";
+diff --git a/codec-l2hc/src/test/cpp/l2hc_codec_info_test.cpp b/codec-l2hc/src/test/cpp/l2hc_codec_info_test.cpp
+index cfac2cf..ff15ee8 100644
+--- a/codec-l2hc/src/test/cpp/l2hc_codec_info_test.cpp
++++ b/codec-l2hc/src/test/cpp/l2hc_codec_info_test.cpp
+@@ -14,4 +14,4 @@ int main() {
+     // 0x027d、codec 0x4c37、24-bit、单热 rate 掩码 0x14（48|96）。
+-    const uint8_t kPeer[12] = {0x0c, 0x00, 0xff, 0x7d, 0x02, 0x00,
+-                               0x00, 0x37, 0x4c, 0x02, 0x14, 0x60};
++    const uint8_t kPeer[kInfoSize + 2] = {0x0c, 0x00, 0xff, 0x7d, 0x02, 0x00,
++                                         0x00, 0x37, 0x4c, 0x02, 0x14, 0x01, 0x60, 0x00};
+     assert(is_l2hc(kPeer));
+@@ -26,2 +26,6 @@ int main() {
+     assert(make_config(kPeer, config, false));
++    assert(config[8] == kRate96kMask);
++    assert(make_config_for_rate(kPeer, config, 44100));
++    assert(config[8] == kRate96kMask);
++    assert(make_config_for_rate(kPeer, config, 48000));
+     const int off = 0;  // serialize 写裸 12 字节块（标记在 0）
+@@ -43,6 +47,5 @@ int main() {
+     // 拒绝别的 vendor 的 codec id。
+-    uint8_t other[12];
++    uint8_t other[sizeof(kPeer)];
+     memcpy(other, kPeer, sizeof(other));
+-    other[5] = 0x00;  // codec id 低字节不再是 0x4c37
+-    other[6] = 0x00;
++    other[7] = 0x00;  // codec id 低字节不再是 0x37
+     assert(!is_l2hc(other));
+diff --git a/core/src/main/cpp/stack.cpp b/core/src/main/cpp/stack.cpp
+index 34976d9..1df0716 100644
+--- a/core/src/main/cpp/stack.cpp
++++ b/core/src/main/cpp/stack.cpp
+@@ -64,3 +64,2 @@ unsigned long write_req_bad;     // invocations returning non-zero
+ bool l2hc_encoder_active;
+-DolbyHalStage stage;
+
+@@ -717,4 +716,3 @@ int remove_hook(void* target) {
+
+-DolbyHalStage& spatial() { return stage; }
+
+ void note_encoder_rate(uint32_t rate) {

@@ -19,6 +19,23 @@ class HuaweiSharedControlPolicyTest {
     }
 
     @Test
+    fun `6i quality and dual require distinct state replies and stay off SE4`() {
+        val six = HuaweiDeviceRoute.HUAWEI_FREEBUDS6I
+        val policy = HuaweiSharedControlPolicy
+        val quality = hex("5A0009002BA3010101020101B623")
+        val dual = hex("5A0006002B2F0101015151")
+        assertArrayEquals(hex("5A0005002BA30101F794"), policy.query(six, policy.QUALITY_READ))
+        assertNull(policy.query(route, policy.QUALITY_READ))
+        assertNull(policy.write(route, policy.DUAL_SET, -1, "", emptyList(), true))
+        assertNull(policy.write(six, policy.QUALITY_READ, -1, "", emptyList(), false))
+        assertArrayEquals(hex("5A0006002BA2010100A5CE"), policy.write(six, policy.QUALITY_SET, -1, "", emptyList(), false))
+        assertTrue(policy.verifiedResponse(policy.QUALITY_SET, quality, -1, true))
+        assertFalse(policy.verifiedResponse(policy.QUALITY_SET, quality, -1, false))
+        assertFalse(policy.verifiedResponse(policy.QUALITY_READ, dual, -1, false))
+        assertTrue(policy.verifiedResponse(policy.DUAL_SET, dual, -1, true))
+    }
+
+    @Test
     fun `wind write requires confirmed matching state instead of ACK`() {
         val on = hex("5A0009002BB401011D020101CC89")
         val off = hex("5A0009002BB401011D020100DCA8")

@@ -104,6 +104,8 @@ object SettingsHeadsetHook : HookContext() {
     private const val HUAWEI_ANC_DIAL_TICK_DEGREES = 5f
     private const val HUAWEI_ANC_DIAL_START_DEGREES = 70f
     private const val SETTINGS_HUAWEI_DIAL_TAG = "huaweipods_settings_anc_level_dial"
+    private const val SETTINGS_CODEC_TAG = "huaweipods_settings_codec"
+    private var connectedCodec: Pair<String, String>? = null
     private const val SETTINGS_HUAWEI_TRANSPARENCY_SELECTOR_TAG =
         "huaweipods_settings_transparency_selector"
     private const val SETTINGS_HUAWEI_ANC_SELECTOR_TAG = "huaweipods_settings_anc_selector"
@@ -153,7 +155,7 @@ object SettingsHeadsetHook : HookContext() {
     private var proxyGetCommonConfigCalls = 0
     private var settingsHeaderBitmapCache: SettingsHeaderBitmapCache? = null
     private val hiddenSettingsCapabilityViews = WeakHashMap<View, HiddenSettingsCapabilityView>()
-    private val relabeledFreeBuds6iTransparencyTexts = WeakHashMap<TextView, CharSequence>()
+    private val relabeledTransparencyTexts = WeakHashMap<TextView, CharSequence>()
     private val observedSettingsRoots =
         WeakHashMap<View, android.view.ViewTreeObserver.OnScrollChangedListener>()
     private val pendingSettingsScrollPrunes = WeakHashMap<View, Runnable>()
@@ -227,7 +229,7 @@ object SettingsHeadsetHook : HookContext() {
                     }
                 }
                 restoreTrackedSettingsCapabilityViews(root)
-                restoreFreeBuds6iTransparencyLabels(root)
+                restoreNativeTransparencyLabels(root)
                 removeHotReloadInjectedViews(root)
             }
             observedSettingsRoots.clear()
@@ -254,7 +256,7 @@ object SettingsHeadsetHook : HookContext() {
         gestureActionCache.clear()
         swipeActionCache.clear()
         hiddenSettingsCapabilityViews.clear()
-        relabeledFreeBuds6iTransparencyTexts.clear()
+        relabeledTransparencyTexts.clear()
         settingsHeaderBitmapCache = null
         currentAddress = null
         currentName = null
@@ -265,6 +267,7 @@ object SettingsHeadsetHook : HookContext() {
     private fun removeHotReloadInjectedViews(root: View) {
         listOf(
             SETTINGS_HUAWEI_DIAL_TAG,
+            SETTINGS_CODEC_TAG,
             SETTINGS_HUAWEI_TRANSPARENCY_SELECTOR_TAG,
             SETTINGS_HUAWEI_ANC_SELECTOR_TAG,
             SETTINGS_FREECLIP2_AUDIO_CONTROLS_TAG,
@@ -360,11 +363,7 @@ object SettingsHeadsetHook : HookContext() {
                     ?: return@hookBefore
                 result = null
                 runCatching {
-                    activity.startActivity(Intent(HuaweiPodsAction.ACTION_OPEN_DEVICE_SETTINGS).apply {
-                        setClassName(BuildConfig.APPLICATION_ID, "${BuildConfig.APPLICATION_ID}.MainActivity")
-                        putExtra("address", device.address)
-                        addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP)
-                    })
+                    activity.openHuaweiHeadsetDetails(device.address)
                 }.onFailure {
                     Log.w(TAG, "Unable to open Huawei device settings", it)
                     android.widget.Toast.makeText(
@@ -852,6 +851,8 @@ object SettingsHeadsetHook : HookContext() {
                     }
                     HuaweiPodsAction.ACTION_PODS_CONNECTED -> {
                         if (!rememberSupportedDevice(receivedIntent)) return
+                        connectedCodec = receivedIntent.getStringExtra(HuaweiPodsAction.EXTRA_ACTIVE_CODEC)
+                            ?.takeIf { it.isNotBlank() }?.let { currentAddress.orEmpty() to it }
                         currentAncConfirmed = false
                         saveState(context)
                         updateFragments()
@@ -860,6 +861,10 @@ object SettingsHeadsetHook : HookContext() {
                         if (!targetsCurrentHuaweiDevice(receivedIntent)) return
                         val disconnectedAddress = receivedIntent.getStringExtra("address")
                         clearBatteryViews(disconnectedAddress)
+                        connectedCodec = null
+                        headsetFragments.keys.toList().forEach { fragment ->
+                            fragmentRootView(fragment)?.let { findTaggedView(it, SETTINGS_CODEC_TAG)?.visibility = View.GONE }
+                        }
                         forgetHeadsetFragments(disconnectedAddress)
                         clearCurrentHuaweiDevice(context)
                     }
@@ -1322,10 +1327,8 @@ object SettingsHeadsetHook : HookContext() {
                 val protocolSubMode = transparencySubMode(route)
                 val settingsSubMode = if (route == HuaweiDeviceRoute.HUAWEI_FREEBUDS7) {
                     freeBuds7SettingsTransparencyLevel(protocolSubMode) ?: return "0000"
-                } else if (route == HuaweiDeviceRoute.HUAWEI_FREEBUDS6I) {
-                    huaweiTransparencySubModeToMiuiLevel(route, protocolSubMode) ?: return "0000"
                 } else {
-                    protocolSubMode
+                    huaweiTransparencySubModeToMiuiLevel(route, protocolSubMode) ?: return "0000"
                 }
                 "02${settingsSubMode.toString(16).padStart(2, '0')}"
             } else {
@@ -1385,10 +1388,8 @@ object SettingsHeadsetHook : HookContext() {
             }
             "02" -> (if (route == HuaweiDeviceRoute.HUAWEI_FREEBUDS7) {
                 if (miuiSubMode == 0) 2 else null
-            } else if (route == HuaweiDeviceRoute.HUAWEI_FREEBUDS6I) {
-                miuiTransparencyLevelToHuaweiSubMode(route, miuiSubMode)
             } else {
-                miuiSubMode
+                miuiTransparencyLevelToHuaweiSubMode(route, miuiSubMode)
             })
                 ?.takeIf { route.supportsTransparency && it in supportedTransparencySubModes(route) }
                 ?.let { SettingsAncSelection(3, it) }
@@ -1944,6 +1945,7 @@ object SettingsHeadsetHook : HookContext() {
         // 重新应用策略，避免一个已隐藏条目被复用后继续误伤无关设置。
         restoreTrackedSettingsCapabilityViews(root)
         replaceSettingsHeaderImage(root)
+        renderSettingsCodec(root)
         val route = currentHuaweiRoute()
         val policy = settingsHeadsetUiPolicy(route)
         val modeContainer = modeButtonContainer(root)
@@ -2122,6 +2124,70 @@ object SettingsHeadsetHook : HookContext() {
         }
     }
 
+    /** 只在已确认的电量区上方显示协商结果，独立占位，避免大字号时覆盖电量。 */
+    private fun renderSettingsCodec(root: View) {
+        val existing = findTaggedView(root, SETTINGS_CODEC_TAG) as? TextView
+        val active = connectedCodec?.takeIf {
+            it.first.isNotBlank() && it.first.equals(currentAddress, true) &&
+                currentHuaweiRoute() == HuaweiDeviceRoute.HUAWEI_FREEBUDS6I
+        }
+        if (active == null) {
+            existing?.visibility = View.GONE
+            return
+        }
+        val (address, codec) = active
+        val label = existing ?: run {
+            val id = root.resources.getIdentifier("groupBatteryCard", "id", "com.android.settings")
+            if (id == 0) return
+            val battery = root.findViewById<View>(id) ?: return
+            val parent = battery.parent as? LinearLayout ?: return
+            if (parent.orientation != LinearLayout.VERTICAL) return
+            val index = parent.indexOfChild(battery)
+            if (index < 0) return
+            TextView(root.context).apply {
+                tag = SETTINGS_CODEC_TAG
+                gravity = android.view.Gravity.CENTER
+                textSize = 13f
+                maxLines = 2
+                ellipsize = android.text.TextUtils.TruncateAt.END
+                val unit = resources.displayMetrics.density
+                val horizontal = (unit * 16).toInt()
+                val vertical = (unit * 8).toInt()
+                setPadding(horizontal, vertical, horizontal, vertical)
+                minimumHeight = (unit * 40).toInt()
+                isFocusable = true
+                tooltipText = "HuaweiPods"
+                val dark = isSettingsDarkMode(context)
+                val accent = if (dark) 0xFF95BEFF.toInt() else 0xFF145FCA.toInt()
+                setTextColor(accent)
+                val fill = GradientDrawable().apply {
+                    cornerRadius = unit * 16
+                    setColor(if (dark) 0x2B5E9BFF else 0x142771E9)
+                }
+                background = android.graphics.drawable.RippleDrawable(
+                    android.content.res.ColorStateList.valueOf(0x335E9BFF), fill, null,
+                )
+                val params = LinearLayout.LayoutParams(
+                    ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT,
+                ).apply {
+                    gravity = android.view.Gravity.CENTER_HORIZONTAL
+                    setMargins(horizontal, vertical, horizontal, vertical)
+                }
+                parent.addView(this, index, params)
+            }
+        }
+        val text = "$codec  ›"
+        if (label.text != text) label.text = text
+        label.contentDescription = "$codec, HuaweiPods"
+        label.setOnClickListener {
+            if (address.equals(currentAddress, true) && currentHuaweiRoute() == HuaweiDeviceRoute.HUAWEI_FREEBUDS6I) {
+                runCatching { it.context.openHuaweiHeadsetDetails(address) }
+                    .onFailure { error -> Log.w(TAG, "Settings codec link failed", error) }
+            }
+        }
+        label.visibility = View.VISIBLE
+    }
+
     private fun replaceSettingsHeaderImage(root: View) {
         val bitmap = loadSettingsHeaderBitmap(root.context) ?: return
         val candidates = mutableListOf<ImageView>()
@@ -2256,7 +2322,7 @@ object SettingsHeadsetHook : HookContext() {
     private fun replaceHuaweiAncLevelsWithHuaweiDial(root: View) {
         loadState()
         val route = currentHuaweiRoute()
-        restoreFreeBuds6iTransparencyLabels(root)
+        restoreNativeTransparencyLabels(root)
         val existingDial = findTaggedView(root, SETTINGS_HUAWEI_DIAL_TAG) as? HuaweiAncLevelDialView
         val existingAncSelector =
             findTaggedView(root, SETTINGS_HUAWEI_ANC_SELECTOR_TAG) as? HuaweiAncSubModeSelectorView
@@ -2290,21 +2356,21 @@ object SettingsHeadsetHook : HookContext() {
             existingDial?.visibility = View.GONE
             existingAncSelector?.visibility = View.GONE
             val nativeTransparencyAnchor = findNativeTransparencyAnchor(root)
-            if (usesNativeSettingsTransparencySelector(route)) {
+            if (usesNativeSettingsTransparencySelector(route) && nativeTransparencyAnchor != null) {
                 existingTransparencySelector?.visibility = View.GONE
-                if (nativeTransparencyAnchor != null) {
-                    setSettingsCapabilityViewVisible(nativeTransparencyAnchor, true)
-                    relabelFreeBuds6iNativeTransparencyOptions(nativeTransparencyAnchor)
-                } else {
-                    Log.w(TAG, "FreeBuds 6i native transparency selector not found")
-                }
+                setSettingsCapabilityViewVisible(nativeTransparencyAnchor, true)
+                relabelNativeTransparencyOptions(nativeTransparencyAnchor)
                 return
             }
-            // Pro 5 等机型使用模块按协议值生成的选择器，原生二态控件会重复且映射不完整。
+            // 系统没有原生二态控件时，按耳机协议生成选择器。
             nativeTransparencyAnchor?.let {
                 setSettingsCapabilityViewVisible(it, false, collapseLayout = false)
             }
             levelAnchor?.let { setSettingsCapabilityViewVisible(it, false) }
+            if (route.transparencySubModes.size < 2) {
+                existingTransparencySelector?.visibility = View.GONE
+                return
+            }
             val anchor = levelAnchor ?: modeButtonContainer(root)
             if (anchor == null) {
                 existingTransparencySelector?.visibility = View.GONE
@@ -2314,7 +2380,7 @@ object SettingsHeadsetHook : HookContext() {
             val selector = existingTransparencySelector ?: createHuaweiTransparencySelector(anchor)
             selector?.apply {
                 render(
-                    transparencySelectorOptions(anchor.context, route),
+                        transparencySelectorOptions(anchor.context, route),
                     transparencySubMode(route),
                     isSettingsDarkMode(anchor.context),
                 )
@@ -2867,12 +2933,17 @@ object SettingsHeadsetHook : HookContext() {
     }
 
     private fun findNativeTransparencyAnchor(root: View): View? {
+        if (usesNativeSettingsTransparencySelector(currentHuaweiRoute())) {
+            val nativeId = root.resources.getIdentifier("transparentAdjustText", "id", "com.android.settings")
+            if (nativeId != 0) root.findViewById<ViewGroup>(nativeId)?.let { return it }
+        }
         val matches = mutableListOf<TextView>()
         collectNativeTransparencyTextMatches(
             root,
             listOf(
                 "人声增强",
                 "透传模式",
+                "通透模式",
                 "Voice enhancement",
                 "Transparency mode",
             ),
@@ -2906,13 +2977,14 @@ object SettingsHeadsetHook : HookContext() {
         }
     }
 
-    private fun relabelFreeBuds6iNativeTransparencyOptions(anchor: View) {
+    private fun relabelNativeTransparencyOptions(anchor: View) {
         val labels = mutableListOf<TextView>()
         collectExactTextMatches(
             anchor,
             listOf(
                 "人声增强",
                 "透传模式",
+                "通透模式",
                 "Voice enhancement",
                 "Transparency mode",
             ),
@@ -2920,23 +2992,23 @@ object SettingsHeadsetHook : HookContext() {
         )
         labels.forEach { label ->
             val original = label.text ?: return@forEach
-            relabeledFreeBuds6iTransparencyTexts.putIfAbsent(label, original)
+            relabeledTransparencyTexts.putIfAbsent(label, original)
             label.text = when (original.toString().trim()) {
                 "人声增强", "Voice enhancement" ->
                     moduleString(label.context, R.string.transparency_standard, "普通")
-                "透传模式", "Transparency mode" ->
+                "透传模式", "通透模式", "Transparency mode" ->
                     moduleString(label.context, R.string.transparency_voice, "人声增强")
                 else -> original
             }
         }
     }
 
-    private fun restoreFreeBuds6iTransparencyLabels(root: View) {
-        relabeledFreeBuds6iTransparencyTexts.keys
+    private fun restoreNativeTransparencyLabels(root: View) {
+        relabeledTransparencyTexts.keys
             .filter { view -> view === root || view.isDescendantOf(root) }
             .toList()
             .forEach { view ->
-                relabeledFreeBuds6iTransparencyTexts.remove(view)?.let { view.text = it }
+                relabeledTransparencyTexts.remove(view)?.let { view.text = it }
             }
     }
 

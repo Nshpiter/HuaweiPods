@@ -23,169 +23,163 @@ internal class HuaweiAncSubModeSelectorView(
 ) : LinearLayout(context) {
     internal var onSelectedWithAnchor: ((Int, View) -> Unit)? = null
 
-    enum class Appearance {
-        MODULE,
-        HOST_GLASS,
-    }
-
     data class Option(
         val value: Int,
         val label: String,
         val reselectable: Boolean = false,
     )
 
+    private val strip = LinearLayout(context).apply {
+        orientation = HORIZONTAL
+        gravity = Gravity.CENTER_VERTICAL
+        val inset = context.dp(3)
+        setPadding(inset, inset, inset, inset)
+    }
+    private val scroller = HorizontalScrollView(context).apply {
+        isFillViewport = true
+        clipToOutline = true
+        isHorizontalScrollBarEnabled = false
+        overScrollMode = OVER_SCROLL_NEVER
+        addView(strip, ViewGroup.LayoutParams(
+            ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.MATCH_PARENT,
+        ))
+    }
+    private var previousOptions: List<Option> = emptyList()
+    private var previousSelection: Int? = null
+    private var previousAccent: Int? = null
+    private var previousDark = false
+    private var revealSelection = false
+
     init {
         orientation = VERTICAL
+        setPadding(context.dp(4), context.dp(3), context.dp(4), context.dp(3))
+        addView(scroller, LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, context.dp(44)))
     }
 
     fun render(
         options: List<Option>,
         selectedValue: Int,
         darkSurface: Boolean,
-        appearance: Appearance = Appearance.MODULE,
         accentColor: Int? = null,
-        horizontallyScrollable: Boolean = false,
     ) {
-        removeAllViews()
-        if (options.isEmpty()) return
-        setPadding(context.dp(5), context.dp(3), context.dp(5), context.dp(3))
-        val resolvedAccent = accentColor ?: resolveAccentColor()
-        val optionRow = LinearLayout(context).apply {
-                orientation = HORIZONTAL
-                gravity = Gravity.CENTER_VERTICAL
-                setPadding(context.dp(3), context.dp(3), context.dp(3), context.dp(3))
-                background = roundedBackground(
-                    selectorBackgroundColor(darkSurface, appearance),
-                    if (appearance == Appearance.HOST_GLASS) 18 else 13,
-                )
+        val accent = accentColor ?: resolveAccentColor()
+        val structureChanged = previousOptions != options
+        val colorsChanged = previousDark != darkSurface || previousAccent != accent
+        if (!structureChanged && !colorsChanged && previousSelection == selectedValue) return
 
-                options.forEachIndexed { index, option ->
-                    addView(
-                        optionView(
-                            option = option,
-                            selected = option.value == selectedValue,
-                            darkSurface = darkSurface,
-                            appearance = appearance,
-                            accent = resolvedAccent,
-                            horizontallyScrollable = horizontallyScrollable,
-                        ),
-                        if (horizontallyScrollable) {
-                            LayoutParams(
-                                ViewGroup.LayoutParams.WRAP_CONTENT,
-                                ViewGroup.LayoutParams.MATCH_PARENT,
-                            )
-                        } else {
-                            LayoutParams(0, ViewGroup.LayoutParams.MATCH_PARENT, 1f)
-                        }.apply {
-                            if (index > 0) marginStart = context.dp(3)
-                        },
-                    )
-                }
+        if (structureChanged) {
+            strip.removeAllViews()
+            options.forEachIndexed { index, option ->
+                val params = LayoutParams(LayoutParams.WRAP_CONTENT, LayoutParams.MATCH_PARENT)
+                if (index > 0) params.marginStart = context.dp(3)
+                strip.addView(optionView(option), params)
             }
-        if (horizontallyScrollable) {
-            addView(
-                HorizontalScrollView(context).apply {
-                    isFillViewport = true
-                    isHorizontalScrollBarEnabled = false
-                    overScrollMode = OVER_SCROLL_NEVER
-                    addView(
-                        optionRow,
-                        ViewGroup.LayoutParams(
-                            ViewGroup.LayoutParams.WRAP_CONTENT,
-                            ViewGroup.LayoutParams.MATCH_PARENT,
-                        ),
-                    )
-                },
-                LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, context.dp(42)),
-            )
-        } else {
-            addView(
-                optionRow,
-                LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, context.dp(42)),
-            )
+            previousOptions = options
+        }
+        if (colorsChanged) {
+            scroller.background = roundedBackground(selectorBackgroundColor(darkSurface), 16)
+            previousDark = darkSurface
+            previousAccent = accent
+        }
+        options.forEachIndexed { index, option ->
+            val item = strip.getChildAt(index) as TextView
+            val selected = option.value == selectedValue
+            if (structureChanged || colorsChanged || item.isSelected != selected) {
+                item.isSelected = selected
+                item.setTextColor(optionTextColor(selected, darkSurface, accent))
+                item.background = segmentBackground(selected, darkSurface, accent)
+            }
+        }
+        if (structureChanged || previousSelection != selectedValue) {
+            previousSelection = selectedValue
+            revealSelection = true
+            requestLayout()
         }
     }
 
-    private fun optionView(
-        option: Option,
-        selected: Boolean,
-        darkSurface: Boolean,
-        appearance: Appearance,
-        accent: Int,
-        horizontallyScrollable: Boolean,
-    ): TextView = TextView(context).apply {
+    // 按实际字号计算最小宽度。空间足够时等分，长标签或大字体才横滑。
+    override fun onMeasure(widthMeasureSpec: Int, heightMeasureSpec: Int) {
+        val count = strip.childCount
+        if (count > 0) {
+            val available = MeasureSpec.getSize(widthMeasureSpec) - paddingLeft - paddingRight -
+                strip.paddingLeft - strip.paddingRight - (count - 1) * context.dp(3)
+            val room = if (MeasureSpec.getMode(widthMeasureSpec) == MeasureSpec.UNSPECIFIED) 0 else available
+            val textWidths = IntArray(count) { index ->
+                val label = strip.getChildAt(index) as TextView
+                kotlin.math.ceil(label.paint.measureText(label.text.toString())).toInt()
+            }
+            // 仅在能完整放下一行时收紧留白，避免末项只差几个像素也需要横滑。
+            val compact = room > 0 &&
+                textWidths.sumOf { maxOf(context.dp(52), it + context.dp(16)) } > room &&
+                textWidths.sumOf { maxOf(context.dp(48), it + context.dp(10)) } <= room
+            val minimum = context.dp(if (compact) 48 else 52)
+            val padding = context.dp(if (compact) 10 else 16)
+            val widths = IntArray(count) { index ->
+                maxOf(minimum, textWidths[index] + padding)
+            }
+            val equal = room / count >= widths.max()
+            val extra = (room - widths.sum()).coerceAtLeast(0)
+            for (index in 0 until count) {
+                val item = strip.getChildAt(index) as TextView
+                val target = if (equal) room / count else widths[index] + extra / count
+                if (item.layoutParams.width != target) {
+                    item.layoutParams.width = target
+                    item.forceLayout()
+                    strip.forceLayout()
+                    scroller.forceLayout()
+                    revealSelection = true
+                }
+            }
+        }
+        super.onMeasure(widthMeasureSpec, heightMeasureSpec)
+    }
+
+    override fun onLayout(changed: Boolean, left: Int, top: Int, right: Int, bottom: Int) {
+        super.onLayout(changed, left, top, right, bottom)
+        if (!revealSelection || scroller.width <= 0) return
+        revealSelection = false
+        val selected = (0 until strip.childCount).firstOrNull { strip.getChildAt(it).isSelected }
+            ?.let(strip::getChildAt) ?: return
+        val leftEdge = strip.left + selected.left - strip.paddingLeft
+        val rightEdge = strip.left + selected.right + strip.paddingRight
+        when {
+            leftEdge < scroller.scrollX -> scroller.scrollTo(leftEdge, 0)
+            rightEdge > scroller.scrollX + scroller.width -> scroller.scrollTo(rightEdge - scroller.width, 0)
+        }
+    }
+
+    private fun optionView(option: Option): TextView = TextView(context).apply {
         text = option.label
         gravity = Gravity.CENTER
-        isClickable = true
         isFocusable = true
-        isSelected = selected
         maxLines = 1
         ellipsize = TextUtils.TruncateAt.END
-        contentDescription = option.label
-        if (horizontallyScrollable) {
-            minWidth = context.dp(76)
-            setPadding(context.dp(14), 0, context.dp(14), 0)
-        }
-        if (selected) {
-            typeface = Typeface.create(Typeface.DEFAULT, Typeface.BOLD)
-        }
-        setTextColor(
-            optionTextColor(selected, darkSurface, appearance, accent),
-        )
-        setAutoSizeTextTypeUniformWithConfiguration(
-            9,
-            12,
-            1,
-            TypedValue.COMPLEX_UNIT_SP,
-        )
-        background = segmentBackground(selected, darkSurface, appearance, accent)
+        includeFontPadding = false
+        typeface = Typeface.create("sans-serif-medium", Typeface.NORMAL)
+        setTextSize(TypedValue.COMPLEX_UNIT_SP, 14f)
         setOnClickListener {
-            if (!selected || option.reselectable) {
+            if (!isSelected || option.reselectable) {
                 val anchoredCallback = onSelectedWithAnchor
-                if (anchoredCallback != null) {
-                    anchoredCallback(option.value, this)
-                } else {
-                    onSelected(option.value)
-                }
+                if (anchoredCallback == null) onSelected(option.value)
+                else anchoredCallback(option.value, this)
             }
         }
     }
 
-    private fun segmentBackground(
-        selected: Boolean,
-        darkSurface: Boolean,
-        appearance: Appearance,
-        accent: Int,
-    ): RippleDrawable {
-        val fill = when {
-            !selected && darkSurface -> Color.argb(6, 255, 255, 255)
-            !selected -> Color.TRANSPARENT
-            appearance == Appearance.HOST_GLASS && darkSurface ->
-                Color.argb(232, 248, 249, 252)
-            appearance == Appearance.HOST_GLASS ->
-                Color.argb(28, Color.red(accent), Color.green(accent), Color.blue(accent))
-            else -> accent
-        }
-        val ripple = if (selected) {
-            Color.argb(40, 255, 255, 255)
-        } else {
-            Color.argb(34, Color.red(accent), Color.green(accent), Color.blue(accent))
-        }
+    internal fun segmentBackground(selected: Boolean, darkSurface: Boolean, accent: Int): RippleDrawable {
+        val fill = if (selected) tint(accent, if (darkSurface) 54 else 34) else Color.TRANSPARENT
         return RippleDrawable(
-            ColorStateList.valueOf(ripple),
-            roundedBackground(fill, if (appearance == Appearance.HOST_GLASS) 21 else 10),
+            ColorStateList.valueOf(tint(accent, 40)),
+            roundedBackground(fill, 13),
             null,
         )
     }
 
-    private fun selectorBackgroundColor(
-        darkSurface: Boolean,
-        appearance: Appearance,
-    ): Int = when {
-        appearance == Appearance.HOST_GLASS -> Color.TRANSPARENT
-        darkSurface -> Color.argb(42, 255, 255, 255)
-        else -> Color.argb(18, 35, 49, 75)
-    }
+    private fun tint(color: Int, alpha: Int) =
+        Color.argb(alpha, Color.red(color), Color.green(color), Color.blue(color))
+
+    private fun selectorBackgroundColor(darkSurface: Boolean): Int =
+        if (darkSurface) Color.argb(16, 255, 255, 255) else Color.argb(14, 0, 0, 0)
 
     private fun roundedBackground(color: Int, radiusDp: Int) = GradientDrawable().apply {
         shape = GradientDrawable.RECTANGLE
@@ -202,15 +196,15 @@ internal class HuaweiAncSubModeSelectorView(
         }
     }
 
-    private fun optionTextColor(
-        selected: Boolean,
-        darkSurface: Boolean,
-        appearance: Appearance,
-        accent: Int,
-    ): Int {
-        if (selected && appearance == Appearance.HOST_GLASS) return accent
-        if (selected) return Color.WHITE
-        return if (darkSurface) Color.rgb(218, 221, 229) else Color.rgb(93, 101, 116)
+    internal fun optionTextColor(selected: Boolean, darkSurface: Boolean, accentColor: Int?): Int {
+        if (!selected) return if (darkSurface) Color.rgb(226, 226, 230) else Color.rgb(63, 63, 68)
+        val accent = accentColor ?: resolveAccentColor()
+        val luminance = Color.luminance(accent)
+        return when {
+            darkSurface && luminance < 0.35f -> Color.rgb(133, 187, 255)
+            !darkSurface && luminance > 0.20f -> Color.rgb(17, 91, 196)
+            else -> accent
+        }
     }
 
     private fun Context.dp(value: Int): Int =

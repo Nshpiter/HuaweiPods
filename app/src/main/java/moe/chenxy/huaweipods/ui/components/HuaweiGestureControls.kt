@@ -14,15 +14,9 @@ import android.os.Handler
 import android.os.Looper
 import android.widget.Toast
 import androidx.annotation.StringRes
-import androidx.compose.foundation.clickable
-import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.layout.width
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.getValue
@@ -30,13 +24,9 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
-import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.clip
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
-import androidx.compose.ui.semantics.Role
-import androidx.compose.ui.state.ToggleableState
 import androidx.compose.ui.unit.dp
 import java.util.Locale
 import androidx.lifecycle.Lifecycle
@@ -56,11 +46,10 @@ import moe.chenxy.huaweipods.pods.HuaweiTapAction
 import moe.chenxy.huaweipods.pods.HuaweiWearDetectionController
 import moe.chenxy.huaweipods.pods.encodeHuaweiDeviceRouteForBroadcast
 import moe.chenxy.huaweipods.utils.miuiStrongToast.data.HuaweiPodsAction
+import top.yukonga.miuix.kmp.basic.BasicComponent
 import top.yukonga.miuix.kmp.basic.Card
-import top.yukonga.miuix.kmp.basic.Checkbox
-import top.yukonga.miuix.kmp.basic.Switch
 import top.yukonga.miuix.kmp.basic.Text
-import top.yukonga.miuix.kmp.overlay.OverlayDialog
+import top.yukonga.miuix.kmp.preference.SwitchPreference
 import top.yukonga.miuix.kmp.theme.MiuixTheme
 
 private const val GESTURE_WRITE_CONFIRM_DELAY_MS = 300L
@@ -111,11 +100,11 @@ fun HuaweiGestureControls(
                 text = stringResource(R.string.huawei_gesture_controls_title),
                 color = MiuixTheme.colorScheme.onSurface,
                 style = MiuixTheme.textStyles.title2,
-                modifier = Modifier.padding(horizontal = 24.dp, vertical = 16.dp),
+                modifier = Modifier.padding(start = 24.dp, end = 24.dp, top = 16.dp, bottom = 4.dp),
             )
 
             if (layout.tapKinds.isNotEmpty()) {
-                GestureSectionTitle(R.string.huawei_gesture_tap_section)
+                FreeBuds7iSectionTitle(R.string.huawei_gesture_tap_section)
                 layout.tapKinds.forEach { kind ->
                     HuaweiGestureSide.entries.forEach { side ->
                         TapActionPreference(
@@ -131,20 +120,20 @@ fun HuaweiGestureControls(
             }
 
             if (layout.hasSwipe) {
-                GestureSectionTitle(R.string.huawei_gesture_swipe_section)
+                FreeBuds7iSectionTitle(R.string.huawei_gesture_swipe_section)
                 HuaweiGestureSide.entries.forEach { side ->
                     SwipeActionPreference(
                         route = route,
                         address = address,
                         side = side,
                         prefs = prefs,
-                            confirmedAction = confirmedReadback.swipeActions[side],
+                        confirmedAction = confirmedReadback.swipeActions[side],
                     )
                 }
             }
 
             if (layout.hasFixedSwipeVolume) {
-                GestureSectionTitle(R.string.huawei_gesture_light_swipe_section)
+                FreeBuds7iSectionTitle(R.string.huawei_gesture_light_swipe_section)
                 GestureInfoPreference(
                     title = stringResource(R.string.huawei_gesture_any_earbud_swipe),
                     summary = stringResource(R.string.huawei_gesture_action_volume_up_down),
@@ -167,7 +156,7 @@ fun HuaweiGestureControls(
             }
 
             if (layout.hasWearDetection) {
-                GestureSectionTitle(R.string.huawei_gesture_smart_wear_section)
+                FreeBuds7iSectionTitle(R.string.huawei_gesture_smart_wear_section)
                 GestureTogglePreference(
                     stateKey = wearDetectionKey,
                     title = stringResource(R.string.huawei_gesture_wear_detection),
@@ -362,7 +351,7 @@ private fun ModernEarbudsGestureControls(
 ) {
     val context = LocalContext.current
     if (showLongPressControls) {
-        GestureSectionTitle(
+        FreeBuds7iSectionTitle(
             if (route.isHoldGestureRoute()) {
                 R.string.huawei_gesture_hold_section
             } else {
@@ -381,7 +370,7 @@ private fun ModernEarbudsGestureControls(
     }
 
     if (showPinchControls) {
-        GestureSectionTitle(R.string.huawei_gesture_pro3_pinch_section)
+        FreeBuds7iSectionTitle(R.string.huawei_gesture_pro3_pinch_section)
         FreeBudsPro3GestureToggle.entries.forEach { gesture ->
             val key = remember(route, address, gesture) {
                 modernTogglePreferenceKey(route, address, gesture)
@@ -462,36 +451,8 @@ private fun ModernEarbudsLongPressPreference(
 }
 
 @Composable
-private fun GestureSectionTitle(@StringRes titleRes: Int) {
-    Text(
-        text = stringResource(titleRes),
-        color = MiuixTheme.colorScheme.primary,
-        style = MiuixTheme.textStyles.headline1,
-        modifier = Modifier.padding(start = 24.dp, end = 24.dp, top = 12.dp, bottom = 4.dp),
-    )
-}
-
-@Composable
-private fun GestureInfoPreference(
-    title: String,
-    summary: String,
-) {
-    Column(
-        modifier = Modifier
-            .fillMaxWidth()
-            .padding(horizontal = 24.dp, vertical = 14.dp),
-    ) {
-        Text(
-            text = title,
-            color = MiuixTheme.colorScheme.onSurface,
-            style = MiuixTheme.textStyles.headline1,
-        )
-        Text(
-            text = summary,
-            color = MiuixTheme.colorScheme.onSurfaceVariantSummary,
-            style = MiuixTheme.textStyles.body2,
-        )
-    }
+private fun GestureInfoPreference(title: String, summary: String) {
+    BasicComponent(title = title, summary = summary)
 }
 
 @Composable
@@ -501,92 +462,14 @@ private fun <T> GestureChoicePreference(
     values: List<T>,
     label: @Composable (T) -> String,
     onSelected: (T, (Boolean) -> Unit) -> Unit,
-) {
-    val context = LocalContext.current
-    var showDialog by remember(title) { mutableStateOf(false) }
-    var pending by remember(title) { mutableStateOf(false) }
-    val selectedLabel = label(selected)
-
-    Column(
-        modifier = Modifier
-            .fillMaxWidth()
-            .clip(RoundedCornerShape(12.dp))
-            .clickable(enabled = !pending, role = Role.Button) { showDialog = true }
-            .padding(horizontal = 24.dp, vertical = 14.dp),
-    ) {
-        Text(title, color = MiuixTheme.colorScheme.onSurface, style = MiuixTheme.textStyles.headline1)
-        Text(
-            selectedLabel,
-            color = MiuixTheme.colorScheme.onSurfaceVariantSummary,
-            style = MiuixTheme.textStyles.body2,
-        )
-    }
-
-    OverlayDialog(
-        title = title,
-        summary = selectedLabel,
-        show = showDialog,
-        onDismissRequest = { if (!pending) showDialog = false },
-    ) {
-        Column(
-            modifier = Modifier.fillMaxWidth().padding(bottom = 12.dp),
-            verticalArrangement = Arrangement.spacedBy(4.dp),
-        ) {
-            values.forEach { value ->
-                val isSelected = value == selected
-                GestureChoiceRow(
-                    label = label(value),
-                    selected = isSelected,
-                    enabled = !pending,
-                    onClick = {
-                        if (isSelected) {
-                            showDialog = false
-                        } else {
-                            pending = true
-                            onSelected(value) { success ->
-                                pending = false
-                                showDialog = false
-                                if (!success) {
-                                    Toast.makeText(
-                                        context,
-                                        R.string.huawei_gesture_send_failed,
-                                        Toast.LENGTH_SHORT,
-                                    ).show()
-                                }
-                            }
-                        }
-                    },
-                )
-            }
-        }
-    }
-}
-
-@Composable
-private fun GestureChoiceRow(
-    label: String,
-    selected: Boolean,
-    enabled: Boolean,
-    onClick: () -> Unit,
-) {
-    Row(
-        modifier = Modifier
-            .fillMaxWidth()
-            .clip(RoundedCornerShape(12.dp))
-            .clickable(enabled = enabled, role = Role.RadioButton, onClick = onClick)
-            .padding(horizontal = 12.dp, vertical = 12.dp),
-        verticalAlignment = Alignment.CenterVertically,
-    ) {
-        Text(
-            text = label,
-            color = MiuixTheme.colorScheme.onSurface,
-            style = MiuixTheme.textStyles.headline1,
-            modifier = Modifier.weight(1f),
-        )
-        Spacer(Modifier.width(12.dp))
-        Checkbox(state = ToggleableState(selected), enabled = enabled, onClick = onClick)
-    }
-}
+) = FreeBuds7iChoicePreference(
+    title = title,
+    selected = selected,
+    values = values,
+    label = label,
+    errorRes = R.string.huawei_gesture_send_failed,
+    onSelected = onSelected,
+)
 
 @Composable
 private fun GestureTogglePreference(
@@ -598,9 +481,8 @@ private fun GestureTogglePreference(
     val context = LocalContext.current
     var enabled by remember(stateKey, initialValue) { mutableStateOf(initialValue) }
     var pending by remember(stateKey) { mutableStateOf(false) }
-    val toggle = {
+    val toggle: (Boolean) -> Unit = { target ->
         if (!pending) {
-            val target = !enabled
             pending = true
             onChange(target) { success ->
                 pending = false
@@ -617,23 +499,12 @@ private fun GestureTogglePreference(
         }
     }
 
-    Row(
-        modifier = Modifier
-            .fillMaxWidth()
-            .clip(RoundedCornerShape(12.dp))
-            .clickable(enabled = !pending, role = Role.Switch, onClick = toggle)
-            .padding(horizontal = 24.dp, vertical = 14.dp),
-        verticalAlignment = Alignment.CenterVertically,
-    ) {
-        Text(
-            text = title,
-            color = MiuixTheme.colorScheme.onSurface,
-            style = MiuixTheme.textStyles.headline1,
-            modifier = Modifier.weight(1f),
-        )
-        Spacer(Modifier.width(12.dp))
-        Switch(checked = enabled, enabled = !pending, onCheckedChange = { toggle() })
-    }
+    SwitchPreference(
+        title = title,
+        checked = enabled,
+        enabled = !pending,
+        onCheckedChange = toggle,
+    )
 }
 
 @SuppressLint("MissingPermission")

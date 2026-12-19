@@ -10,8 +10,8 @@ import androidx.annotation.StringRes
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
@@ -54,7 +54,10 @@ import top.yukonga.miuix.kmp.basic.Text
 import top.yukonga.miuix.kmp.basic.TextButton
 import top.yukonga.miuix.kmp.basic.TextField
 import top.yukonga.miuix.kmp.overlay.OverlayDialog
+import top.yukonga.miuix.kmp.basic.SmallTitle
+import top.yukonga.miuix.kmp.preference.SwitchPreference
 import top.yukonga.miuix.kmp.preference.ArrowPreference
+import top.yukonga.miuix.kmp.preference.RadioButtonPreference
 import top.yukonga.miuix.kmp.theme.MiuixTheme
 
 /** FreeBuds 7i controls backed exclusively by the verified 2026-08-08 capture. */
@@ -194,11 +197,9 @@ fun FreeBuds7iControls(address: String) {
 
 @Composable
 internal fun FreeBuds7iSectionTitle(@StringRes titleRes: Int) {
-    Text(
+    SmallTitle(
         text = stringResource(titleRes),
-        color = MiuixTheme.colorScheme.primary,
-        style = MiuixTheme.textStyles.headline1,
-        modifier = Modifier.padding(start = 24.dp, end = 24.dp, top = 16.dp, bottom = 4.dp),
+        insideMargin = PaddingValues(start = 16.dp, end = 16.dp, top = 16.dp, bottom = 4.dp),
     )
 }
 
@@ -210,40 +211,21 @@ internal fun FreeBuds7iFeatureToggle(
 ) {
     val context = LocalContext.current
     var pending by remember(titleRes) { mutableStateOf(false) }
-    val toggle = {
-        if (!pending) {
-            pending = true
-            onChange(value != true) { success ->
-                pending = false
-                if (!success) Toast.makeText(context, R.string.connect_failed, Toast.LENGTH_SHORT).show()
+    SwitchPreference(
+        title = stringResource(titleRes),
+        summary = if (value == null) stringResource(R.string.freebuds7i_state_unknown) else null,
+        checked = value == true,
+        enabled = !pending,
+        onCheckedChange = { target ->
+            if (!pending) {
+                pending = true
+                onChange(target) { success ->
+                    pending = false
+                    if (!success) Toast.makeText(context, R.string.connect_failed, Toast.LENGTH_SHORT).show()
+                }
             }
-        }
-    }
-    Row(
-        modifier = Modifier
-            .fillMaxWidth()
-            .clip(RoundedCornerShape(12.dp))
-            .clickable(enabled = !pending, role = Role.Switch, onClick = toggle)
-            .padding(horizontal = 24.dp, vertical = 14.dp),
-        verticalAlignment = Alignment.CenterVertically,
-    ) {
-        Text(
-            text = stringResource(titleRes),
-            color = MiuixTheme.colorScheme.onSurface,
-            style = MiuixTheme.textStyles.headline1,
-            modifier = Modifier.weight(1f),
-        )
-        Spacer(Modifier.width(12.dp))
-        Checkbox(
-            state = when (value) {
-                true -> ToggleableState.On
-                false -> ToggleableState.Off
-                null -> ToggleableState.Indeterminate
-            },
-            enabled = !pending,
-            onClick = toggle,
-        )
-    }
+        },
+    )
 }
 
 @Composable
@@ -253,6 +235,8 @@ internal fun <T> FreeBuds7iChoicePreference(
     values: List<T>,
     label: @Composable (T) -> String,
     summaryOverride: String? = null,
+    @StringRes errorRes: Int = R.string.connect_failed,
+    enabled: Boolean = true,
     onSelected: (T, (Boolean) -> Unit) -> Unit,
 ) {
     val context = LocalContext.current
@@ -261,49 +245,39 @@ internal fun <T> FreeBuds7iChoicePreference(
     val summary = summaryOverride
         ?: selected?.let { label(it) }
         ?: stringResource(R.string.freebuds7i_state_unknown)
-    Column(
-        modifier = Modifier
-            .fillMaxWidth()
-            .clip(RoundedCornerShape(12.dp))
-            .clickable(enabled = !pending, role = Role.Button) { showDialog = true }
-            .padding(horizontal = 24.dp, vertical = 14.dp),
-    ) {
-        Text(title, color = MiuixTheme.colorScheme.onSurface, style = MiuixTheme.textStyles.headline1)
-        Text(summary, color = MiuixTheme.colorScheme.onSurfaceVariantSummary, style = MiuixTheme.textStyles.body2)
-    }
-    OverlayDialog(
+    ArrowPreference(
         title = title,
         summary = summary,
+        enabled = enabled && !pending && values.isNotEmpty(),
+        holdDownState = showDialog,
+        onClick = { showDialog = true },
+    )
+    OverlayDialog(
+        title = title,
         show = showDialog,
         onDismissRequest = { if (!pending) showDialog = false },
     ) {
-        Column(modifier = Modifier.fillMaxWidth().padding(bottom = 12.dp)) {
+        Column(Modifier.then(responsiveOverlayDialogModifier())) {
             values.forEach { value ->
-                val selectedValue = value == selected
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .clip(RoundedCornerShape(12.dp))
-                        .clickable(enabled = !pending, role = Role.RadioButton) {
-                            if (selectedValue) {
+                RadioButtonPreference(
+                    title = label(value),
+                    selected = value == selected,
+                    enabled = enabled && !pending,
+                    onClick = {
+                        if (value == selected) {
+                            showDialog = false
+                        } else if (!pending) {
+                            pending = true
+                            onSelected(value) { success ->
+                                pending = false
                                 showDialog = false
-                            } else {
-                                pending = true
-                                onSelected(value) { success ->
-                                    pending = false
-                                    showDialog = false
-                                    if (!success) {
-                                        Toast.makeText(context, R.string.connect_failed, Toast.LENGTH_SHORT).show()
-                                    }
+                                if (!success) {
+                                    Toast.makeText(context, errorRes, Toast.LENGTH_SHORT).show()
                                 }
                             }
                         }
-                        .padding(horizontal = 12.dp, vertical = 12.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                ) {
-                    Text(label(value), modifier = Modifier.weight(1f), style = MiuixTheme.textStyles.headline1)
-                    Checkbox(state = ToggleableState(selectedValue), enabled = !pending, onClick = null)
-                }
+                    },
+                )
             }
         }
     }
@@ -646,34 +620,22 @@ private fun FreeBuds7iDualDevicePreference(address: String) {
         }
     }
 
-    Column(
-        modifier = Modifier
-            .fillMaxWidth()
-            .clip(RoundedCornerShape(12.dp))
-            .clickable(role = Role.Button) {
-                showDialog = true
-                refresh()
-            }
-            .padding(horizontal = 24.dp, vertical = 14.dp),
-    ) {
-        Text(
-            stringResource(R.string.freebuds7i_dual_device),
-            color = MiuixTheme.colorScheme.onSurface,
-            style = MiuixTheme.textStyles.headline1,
-        )
-        Text(
-            stringResource(R.string.freebuds7i_dual_device_summary),
-            color = MiuixTheme.colorScheme.onSurfaceVariantSummary,
-            style = MiuixTheme.textStyles.body2,
-        )
-    }
+    ArrowPreference(
+        title = stringResource(R.string.freebuds7i_dual_device),
+        summary = stringResource(R.string.freebuds7i_dual_device_summary),
+        holdDownState = showDialog,
+        onClick = {
+            showDialog = true
+            refresh()
+        },
+    )
     OverlayDialog(
         title = stringResource(R.string.freebuds7i_dual_device),
         summary = stringResource(R.string.freebuds7i_dual_device_summary),
         show = showDialog,
         onDismissRequest = { if (!loading) showDialog = false },
     ) {
-        Column(modifier = Modifier.fillMaxWidth().padding(bottom = 8.dp)) {
+        Column(Modifier.fillMaxWidth().then(responsiveOverlayDialogModifier()).padding(bottom = 8.dp)) {
             if (!loading && devices.isEmpty()) {
                 Text(
                     text = stringResource(R.string.freebuds7i_dual_device_empty),

@@ -42,6 +42,7 @@ import moe.chenxy.huaweipods.hook.HuaweiAncSubModeSelectorView
 import moe.chenxy.huaweipods.hook.FreeClip2AudioPendingGate
 import moe.chenxy.huaweipods.hook.FreeClip2AudioUiState
 import moe.chenxy.huaweipods.hook.HookContext
+import moe.chenxy.huaweipods.hook.openHuaweiHeadsetDetails
 import moe.chenxy.huaweipods.hook.HuaweiFreeClip2AudioControlsView
 import moe.chenxy.huaweipods.hook.Log
 import moe.chenxy.huaweipods.hook.callMethod
@@ -821,6 +822,14 @@ object MiLinkServiceHook : HookContext() {
     private val knownWindowsHostIds = linkedSetOf<String>()
     private val ancCards = Collections.synchronizedMap(WeakHashMap<Any, AncCardBinding>())
     private val headsetDetails = Collections.synchronizedMap(WeakHashMap<View, Boolean>())
+    private data class TitleLink(
+        val address: String,
+        val listener: View.OnClickListener,
+        val indicator: Drawable,
+        val padding: Int,
+        val tooltip: CharSequence?,
+    )
+    private val titleLinks = WeakHashMap<TextView, TitleLink>()
     private val mainHandler = Handler(Looper.getMainLooper())
     private val visibleAncRefreshScheduled = AtomicBoolean(false)
     private val visibleAncRefreshRunnable = object : Runnable {
@@ -905,6 +914,7 @@ object MiLinkServiceHook : HookContext() {
     private var currentFreeClip2CustomPresets: List<HuaweiEqualizerPreset> = emptyList()
     private var pendingFreeClip2CustomEqualizerId: Int? = null
     private var currentHuaweiEqualizerSelectedId: Int? = null
+    private var freeBuds6iPresets: List<HuaweiEqualizerPreset> = emptyList()
     private var currentLowLatencyEnabled = false
     private var lowLatencyCleanupGuardInstalled = false
     private var lowLatencyCardIcon: Drawable? = null
@@ -1127,6 +1137,7 @@ object MiLinkServiceHook : HookContext() {
     }
 
     private fun restoreMiLinkUiForHotReload() {
+        titleLinks.keys.toList().forEach(::restoreTitleLink)
         synchronized(pendingViewCallbacks) {
             pendingViewCallbacks.entries.toList().forEach { (view, tasks) ->
                 tasks.toList().forEach(view::removeCallbacks)
@@ -2150,10 +2161,76 @@ object MiLinkServiceHook : HookContext() {
                 liveHeadsetDetailCount = synchronized(headsetDetails) { headsetDetails.size },
             )
             syncMiLinkHeadsetIcon(detail, presentationRoute)
+            runCatching { syncTitleLink(detail, strictRoute) }
+                .onFailure { Log.w(TAG, "MiLink headset title link skipped", it) }
             syncMiLinkVolumeLabel(detail, presentationRoute)
             scheduleVisibleAncRefresh()
             Log.d(TAG, "MiLink headset detail refreshed route=$presentationRoute reason=$reason")
         }
+    }
+
+    /** 仅给宿主未使用的名称绑定详情入口，保留系统的更多设置按钮。 */
+    private fun syncTitleLink(detail: View, route: HuaweiDeviceRoute) {
+        val address = currentAddress?.takeIf {
+            currentSessionConfirmed && route.isSupported && route == currentHuaweiRoute() &&
+                bluetoothAddressPattern.matches(it.uppercase())
+        }
+        for (id in listOf("headset_title", "single_battery_headset_title")) {
+            val title = detail.findHostViewByIdName(id) as? TextView ?: continue
+            val previous = titleLinks[title]
+            if (previous != null) {
+                if (previous.address == address && title.hasOnClickListeners()) continue
+                restoreTitleLink(title)
+            }
+            if (address == null || title.isClickable || title.hasOnClickListeners() ||
+                title.compoundDrawablesRelative.any { it != null }
+            ) continue
+            val iconId = title.resources.getIdentifier(
+                "miuix_appcompat_arrow_right", "drawable", title.context.packageName,
+            )
+            if (iconId == 0) continue
+            val icon = title.context.getDrawable(iconId)?.mutate() ?: continue
+            val size = (title.textSize * 0.9f).roundToInt()
+            icon.setBounds(0, 0, size, size)
+            icon.setTint(title.currentTextColor)
+            icon.alpha = 145
+            val root = WeakReference(detail)
+            val click = View.OnClickListener { view ->
+                val host = root.get() ?: return@OnClickListener
+                runCatching {
+                    loadState()
+                    if (!currentSessionConfirmed || !address.equals(currentAddress, ignoreCase = true) ||
+                        routeForAncCardDetail(host) != route
+                    ) {
+                        (view as? TextView)?.let(::restoreTitleLink)
+                        return@runCatching
+                    }
+                    view.context.openHuaweiHeadsetDetails(address)
+                }.onFailure {
+                    Log.w(TAG, "MiLink open headset details failed", it)
+                    android.widget.Toast.makeText(view.context, moduleString(R.string.connect_failed, "打开失败"),
+                        android.widget.Toast.LENGTH_SHORT).show()
+                }
+            }
+            titleLinks[title] = TitleLink(address, click, icon, title.compoundDrawablePadding, title.tooltipText)
+            title.compoundDrawablePadding = (4 * title.resources.displayMetrics.density).roundToInt()
+            title.setCompoundDrawablesRelative(null, null, icon, null)
+            title.tooltipText = "HuaweiPods"
+            title.setOnClickListener(click)
+        }
+    }
+
+    private fun restoreTitleLink(title: TextView) {
+        val link = titleLinks.remove(title) ?: return
+        if (currentOnClickListener(title) === link.listener) {
+            title.setOnClickListener(null)
+            title.isClickable = false
+        }
+        if (title.compoundDrawablesRelative[2] === link.indicator) {
+            title.setCompoundDrawablesRelative(null, null, null, null)
+            title.compoundDrawablePadding = link.padding
+        }
+        if (title.tooltipText == "HuaweiPods") title.tooltipText = link.tooltip
     }
 
     private fun scheduleVisibleAncRefresh() {
@@ -2691,7 +2768,10 @@ object MiLinkServiceHook : HookContext() {
             val parent = card.parent as? ViewGroup ?: return@let null
             FreeClip2SectionPlacement(parent, null, card)
         } ?: root.findHostViewByIdName("anc_select_card")
-            ?.let { ancCard -> findMiLinkSectionPlacementBeforeVolume(root, ancCard) }
+            ?.let { ancCard ->
+                findMiLinkSectionPlacementBeforeVolume(root, ancCard)
+                    ?: find6iPlacementAfterVolume(root, ancCard)
+            }
             ?: return
         val parent = placement.parent
         val existing = findTaggedView(root, HUAWEI_EQUALIZER_CONTROLS_TAG)
@@ -2704,20 +2784,24 @@ object MiLinkServiceHook : HookContext() {
             onBuiltInSoundEffectSelected = { presetId ->
                 requestHuaweiEqualizerSelection(presetId, "native-sound-effect-selected")
             },
+            onCustomSoundEffectSelected = { preset ->
+                requestHuaweiEqualizerSelection(preset.id, "custom-sound-effect-selected")
+            },
         ).apply {
             tag = HUAWEI_EQUALIZER_CONTROLS_TAG
+            val density = resources.displayMetrics.density
+            setPadding(0, (8 * density).roundToInt(), 0, (6 * density).roundToInt())
         }
 
-        if (controls.parent !== parent) {
+        // 保持音效独立测量，不能沿用上方降噪行的背景、最小高度或布局权重。
+        if (controls.parent !== parent ||
+            parent.indexOfChild(controls) != parent.indexOfChild(placement.cardAnchor) + 1
+        ) {
             (controls.parent as? ViewGroup)?.removeView(controls)
-            addFreeClip2SoundEffectControls(placement, controls)
-        } else {
-            val desiredIndex = parent.indexOfChild(placement.cardAnchor) + 1
-            val currentIndex = parent.indexOfChild(controls)
-            if (desiredIndex > 0 && currentIndex != desiredIndex) {
-                parent.removeView(controls)
-                addFreeClip2SoundEffectControls(placement, controls)
-            }
+            parent.addView(
+                controls, parent.indexOfChild(placement.cardAnchor) + 1,
+                ViewGroup.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT),
+            )
         }
 
         val labels = collectTextViews(root)
@@ -2737,23 +2821,23 @@ object MiLinkServiceHook : HookContext() {
                 ),
                 HuaweiFreeClip2AudioControlsView.BuiltInSoundEffectOption(
                     0x02,
-                    moduleString(R.string.freebuds5_sound_effect_bass, "低音增强"),
+                    moduleString(R.string.freebuds6i_compact_bass, "低音"),
                 ),
                 HuaweiFreeClip2AudioControlsView.BuiltInSoundEffectOption(
                     0x03,
-                    moduleString(R.string.freebuds5_sound_effect_treble, "高音增强"),
+                    moduleString(R.string.freebuds6i_compact_treble, "高音"),
                 ),
                 HuaweiFreeClip2AudioControlsView.BuiltInSoundEffectOption(
                     0x09,
-                    moduleString(R.string.freebuds5_sound_effect_clear_voice, "清晰人声"),
+                    moduleString(R.string.freebuds6i_compact_voice, "人声"),
                 ),
             ),
             title = moduleString(R.string.freeclip2_sound_effect, "音效"),
-            customTitle = moduleString(R.string.freebuds7i_custom_equalizer, "自定义均衡器"),
+            customTitle = moduleString(R.string.freeclip2_sound_effect_custom, "自定义"),
+            customPresets = freeBuds6iPresets,
+            emptyLabel = moduleString(R.string.freeclip2_sound_effect_custom_empty, "暂无已保存的自定义音效"),
             darkSurface = isDarkSurface(spatialCard ?: placement.cardAnchor),
-            compact = true,
         )
-        matchFreeClip2SoundEffectCardPresentation(placement, controls)
         controls.visibility = View.VISIBLE
     }
 
@@ -2877,6 +2961,28 @@ object MiLinkServiceHook : HookContext() {
         return null
     }
 
+    /** OS4 的滚动卡片先显示音量，再显示降噪和子模式。音效跟在完整的噪声控制区后面。 */
+    private fun find6iPlacementAfterVolume(root: View, anc: View): FreeClip2SectionPlacement? {
+        val parent = anc.parent as? LinearLayout ?: return null
+        if (parent.orientation != LinearLayout.VERTICAL) return null
+        val volume = root.findHostViewByIdName("volume_bar") ?: return null
+        val more = root.findHostViewByIdName("headset_more_settings") ?: return null
+        val index = parent.indexOfChild(anc)
+        if (parent.indexOfChild(volume) !in 0 until index) return null
+        val end = parent.indexOfChild(more)
+        if (end <= index) return null
+        return placementAfterAnc(parent, index, end)
+    }
+
+    // 子模式经常在降噪、通透、关闭之间切换显隐。即使隐藏也保留相对顺序，
+    // 避免刷新时拆掉音效菜单的锚点，或把音效插到主按钮和子模式中间。
+    private fun placementAfterAnc(parent: ViewGroup, ancIndex: Int, end: Int): FreeClip2SectionPlacement {
+        val subMode = (ancIndex + 1 until end).firstOrNull {
+            parent.getChildAt(it).tag == ANC_SUBMODE_SELECTOR_TAG
+        }
+        return FreeClip2SectionPlacement(parent, null, parent.getChildAt(subMode ?: ancIndex))
+    }
+
     private fun findMiLinkSectionPlacementBeforeVolume(
         root: View,
         anchor: View,
@@ -2893,7 +2999,7 @@ object MiLinkServiceHook : HookContext() {
                 val anchorIndex = parent.indexOfChild(anchorRoot)
                 val volumeIndex = parent.indexOfChild(volumeRoot)
                 if (anchorIndex >= 0 && volumeIndex > anchorIndex) {
-                    val placement = FreeClip2SectionPlacement(parent, null, anchorRoot)
+                    val placement = placementAfterAnc(parent, anchorIndex, volumeIndex)
                     if (volumeIndex == anchorIndex + 1) return placement
                     fallback = placement
                 }
@@ -3787,7 +3893,7 @@ object MiLinkServiceHook : HookContext() {
         }
 
         val options = selectorOptions(route, currentAnc)
-        if (options.isEmpty()) {
+        if (options.size < 2) {
             selector?.visibility = View.GONE
             return
         }
@@ -3799,6 +3905,10 @@ object MiLinkServiceHook : HookContext() {
             dispatchAncSelection(selection, ancContainer.context, "submode-selected")
         }.apply {
             tag = ANC_SUBMODE_SELECTOR_TAG
+            if (ancContainer is LinearLayout && ancContainer.orientation == LinearLayout.VERTICAL) {
+                val gap = (8 * resources.displayMetrics.density).roundToInt()
+                setPadding(paddingLeft, gap, paddingRight, paddingBottom)
+            }
             val insertIndex = (ancContainer.indexOfChild(modeRow) + 1)
                 .coerceIn(0, ancContainer.childCount)
             ancContainer.addView(
@@ -4828,6 +4938,7 @@ object MiLinkServiceHook : HookContext() {
                             it in freeBuds6iBuiltInSoundEffectIds || it in 0x64..0x66
                         }
                             ?: return
+                        freeBuds6iPresets = receivedIntent.readHuaweiEqualizerCustomPresets().orEmpty()
                         saveState(context)
                         refreshFreeClip2AudioEffectSections("equalizer-changed")
                         refreshHuaweiEqualizerControls()
@@ -5430,12 +5541,12 @@ object MiLinkServiceHook : HookContext() {
         val address = currentAddress?.takeIf(String::isNotBlank) ?: return
         val ctx = context ?: return
         if (route != HuaweiDeviceRoute.HUAWEI_FREEBUDS6I ||
-            presetId !in freeBuds6iBuiltInSoundEffectIds
+            (presetId !in freeBuds6iBuiltInSoundEffectIds && freeBuds6iPresets.none { it.id == presetId })
         ) {
             Log.w(TAG, "Huawei equalizer selection ignored id=$presetId route=$route source=$source")
             return
         }
-        ctx.sendBroadcast(Intent(HuaweiPodsAction.ACTION_HUAWEI_EQUALIZER_PRESET_SET).apply {
+        ctx.sendIdentitySharingBroadcast(Intent(HuaweiPodsAction.ACTION_HUAWEI_EQUALIZER_PRESET_SET).apply {
             putExtra("address", address)
             currentName?.let { putExtra("device_name", it) }
             encodeHuaweiDeviceRouteForBroadcast(route)?.let {
@@ -5553,6 +5664,9 @@ object MiLinkServiceHook : HookContext() {
         currentName = null
         currentRoute = HuaweiDeviceRoute.UNSUPPORTED
         currentSessionConfirmed = false
+        mainHandler.post {
+            if (!currentSessionConfirmed) titleLinks.keys.toList().forEach(::restoreTitleLink)
+        }
         currentBattery = BatteryParams()
         currentAnc = NoiseControlMode.OFF.broadcastStatus
         currentAncSubMode = null
@@ -5601,6 +5715,7 @@ object MiLinkServiceHook : HookContext() {
 
     private fun resetHuaweiEqualizerState() {
         currentHuaweiEqualizerSelectedId = null
+        freeBuds6iPresets = emptyList()
         lastHuaweiEqualizerRefreshRequestAt = 0L
     }
 

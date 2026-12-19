@@ -35,11 +35,11 @@ internal fun huaweiSubModeToMiuiDiscreteAncLevel(
     huaweiSubMode: Int,
 ): Int? = route.miuiLevelForAncSubMode(huaweiSubMode)
 
-/** 6i 借用的小米原生两档透传控件使用 0/1，而耳机协议使用 2/1。 */
+/** 小米原生两档透传控件使用 0/1，而 6i 和 7i 的耳机协议使用 2/1。 */
 internal fun miuiTransparencyLevelToHuaweiSubMode(
     route: HuaweiDeviceRoute,
     value: Int,
-): Int? = if (route == HuaweiDeviceRoute.HUAWEI_FREEBUDS6I) {
+): Int? = if (usesNativeSettingsTransparencySelector(route)) {
     when (value) {
         0x00 -> 0x02 // 普通
         0x01 -> 0x01 // 人声增强
@@ -52,7 +52,7 @@ internal fun miuiTransparencyLevelToHuaweiSubMode(
 internal fun huaweiTransparencySubModeToMiuiLevel(
     route: HuaweiDeviceRoute,
     value: Int,
-): Int? = if (route == HuaweiDeviceRoute.HUAWEI_FREEBUDS6I) {
+): Int? = if (usesNativeSettingsTransparencySelector(route)) {
     when (value) {
         0x02 -> 0x00 // 普通
         0x01 -> 0x01 // 人声增强

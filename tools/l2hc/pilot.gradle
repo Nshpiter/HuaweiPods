@@ -1,0 +1,39 @@
+// Wire the pinned codec sources and native libraries into the release APK.
+gradle.beforeProject { p ->
+    def work = p.rootProject.file(p.providers.gradleProperty("l2hcBuild").get())
+    p.layout.buildDirectory.set(new File(work, "out/" + p.name))
+    if (p.path != ":app") return
+    def source = p.rootProject.file("tools/l2hc")
+    def upstream = new File(work, "CodecInjectorL2HC-557078fcd2d12ded751b5ed7c1a02b52a785fb00")
+    if (!new File(work, "jniLibs/arm64-v8a/libhp_l2hc.so").isFile() ||
+        !new File(work, "jniLibs/arm64-v8a/libl2hcV2.so").isFile() ||
+        !new File(work, "licenses/l2hc-android-cleanroom.txt").isFile()) {
+            throw new GradleException("Build the arm64 L2HC libraries with CMake first.")
+    }
+    p.pluginManager.withPlugin("com.android.application") {
+        p.androidComponents.finalizeDsl { android ->
+            def release = android.sourceSets.release
+            def resources = new File(work, "resources")
+            p.copy {
+                from(new File(source, "resources"))
+                from(new File(work, "licenses")) { into("META-INF/licenses") }
+                from("src/release/resources") { include("META-INF/xposed/scope.list") }
+                into(resources)
+            }
+            release.resources.setSrcDirs([resources])
+            release.java.srcDir(new File(source, "java"))
+            release.java.srcDir(new File(upstream, "codec-l2hc/src/main/java"))
+            def core = new File(work, "selected")
+            p.copy {
+                from(new File(upstream, "core/src/main/java"))
+                into(core)
+                include("**/BluetoothHost.java", "**/CodecFeature.java", "**/CodecInfo.java",
+                    "**/CodecTypes.java", "**/Prefs.java", "**/SettingsCodecBridge.java")
+            }
+            release.java.srcDir(core)
+            release.jniLibs.srcDir(new File(work, "jniLibs"))
+            android.buildTypes.release.proguardFile(new File(source, "l2hc.pro"))
+            android.buildTypes.release.buildConfigField("boolean", "L2HC_PILOT", "true")
+        }
+    }
+}

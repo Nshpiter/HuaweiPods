@@ -15,7 +15,6 @@ import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.slideInVertically
 import androidx.compose.animation.slideOutVertically
-import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.isSystemInDarkTheme
@@ -28,7 +27,6 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
@@ -39,8 +37,6 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
@@ -51,13 +47,17 @@ import moe.chenxy.huaweipods.config.DeviceRoutePrefs
 import moe.chenxy.huaweipods.pods.hasChargingCase
 import moe.chenxy.huaweipods.ui.AppTheme
 import moe.chenxy.huaweipods.ui.components.PodStatus
-import moe.chenxy.huaweipods.utils.PodImageLoader
+import moe.chenxy.huaweipods.ui.components.PodConnectionArtwork
 import moe.chenxy.huaweipods.utils.miuiStrongToast.data.BatteryParams
 import moe.chenxy.huaweipods.utils.miuiStrongToast.data.HuaweiPodsAction
 import moe.chenxy.huaweipods.utils.miuiStrongToast.data.addHuaweiPodsAction
 import top.yukonga.miuix.kmp.basic.Text
 import top.yukonga.miuix.kmp.basic.TextButton
 import top.yukonga.miuix.kmp.theme.ColorSchemeMode
+import top.yukonga.miuix.kmp.theme.MiuixTheme
+import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
 
 class BottomPopupActivity : ComponentActivity() {
 
@@ -144,15 +144,13 @@ private fun BottomPopupContent(
     onFinish: () -> Unit,
 ) {
     val context = LocalContext.current
-    val prefs = remember {
-        context.getSharedPreferences(ConfigManager.PREFS_NAME, Context.MODE_PRIVATE)
-    }
     val isDark = isSystemInDarkTheme()
-    val cardColor = if (isDark) Color(0xFF1C1C1E) else Color(0xFFFFFFFF)
+    val cardColor = MiuixTheme.colorScheme.surface
 
     var visible by remember { mutableStateOf(false) }
     var finished by remember { mutableStateOf(false) }
     var battery by remember { mutableStateOf(BatteryParams()) }
+    var artworkRevision by remember { mutableStateOf(0) }
 
     fun close() {
         if (finished) return
@@ -164,6 +162,10 @@ private fun BottomPopupContent(
         object : BroadcastReceiver() {
             override fun onReceive(c: Context?, intent: Intent?) {
                 intent ?: return
+                if (HuaweiPodsAction.canonical(intent.action) == HuaweiPodsAction.ACTION_POD_IMAGES_CHANGED) {
+                    if (intent.getStringExtra("address").equals(target.address, ignoreCase = true)) artworkRevision++
+                    return
+                }
                 val identity = PopupBroadcastIdentity(
                     address = intent.getStringExtra("address"),
                     deviceName = intent.getStringExtra("device_name"),
@@ -191,6 +193,7 @@ private fun BottomPopupContent(
             IntentFilter().apply {
                 addHuaweiPodsAction(HuaweiPodsAction.ACTION_PODS_BATTERY_CHANGED)
                 addHuaweiPodsAction(HuaweiPodsAction.ACTION_PODS_DISCONNECTED)
+                addHuaweiPodsAction(HuaweiPodsAction.ACTION_POD_IMAGES_CHANGED)
             },
             Context.RECEIVER_EXPORTED,
         )
@@ -226,17 +229,6 @@ private fun BottomPopupContent(
         }
     }
 
-    val boxBitmap = remember(target.address, target.route) {
-        runCatching {
-            PodImageLoader.loadBoxBitmap(
-                context = context,
-                prefs = prefs,
-                address = target.address,
-                verifiedRoute = target.route,
-            )
-        }.getOrNull()
-    }
-
     Box(
         modifier = Modifier
             .fillMaxSize()
@@ -269,28 +261,31 @@ private fun BottomPopupContent(
                         interactionSource = remember { androidx.compose.foundation.interaction.MutableInteractionSource() },
                         onClick = {},
                     )
-                    .padding(horizontal = 20.dp, vertical = 20.dp),
+                    .verticalScroll(rememberScrollState())
+                    .padding(20.dp),
                 horizontalAlignment = Alignment.CenterHorizontally,
             ) {
                 Text(
                     text = target.deviceName.ifEmpty { stringResource(R.string.app_name) },
                     fontSize = 20.sp,
+                    textAlign = TextAlign.Center,
+                    color = MiuixTheme.colorScheme.onSurface,
                     fontWeight = FontWeight.Bold,
                 )
                 Spacer(Modifier.height(2.dp))
                 Text(
                     text = stringResource(R.string.bottom_popup_connected),
-                    fontSize = 13.sp,
-                    color = Color.Gray,
+                    style = MiuixTheme.textStyles.body2,
+                    color = MiuixTheme.colorScheme.onSurfaceVariantSummary,
                 )
                 Spacer(Modifier.height(8.dp))
-                if (boxBitmap != null) {
-                    Image(
-                        bitmap = boxBitmap.asImageBitmap(),
-                        contentDescription = null,
-                        modifier = Modifier.size(150.dp),
-                    )
-                }
+                PodConnectionArtwork(
+                    address = target.address,
+                    route = target.route,
+                    dark = isDark,
+                    playing = visible && !finished,
+                    revision = artworkRevision,
+                )
                 Spacer(Modifier.height(8.dp))
                 PodStatus(
                     batteryParams = battery,
