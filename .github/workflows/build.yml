@@ -26,6 +26,12 @@ jobs:
       - name: Setup Gradle
         uses: gradle/actions/setup-gradle@v4
 
+      - name: Install Android NDK
+        uses: android-actions/setup-android@v3
+        with:
+          packages: 'ndk;27.0.12077973'
+          log-accepted-android-sdk-licenses: false
+
       - name: Grant execute permission
         run: chmod +x gradlew
 
@@ -37,9 +43,6 @@ jobs:
           set -euo pipefail
           WORK="$RUNNER_TEMP/l2hc"
           NDK="$ANDROID_HOME/ndk/27.0.12077973"
-          if [ ! -d "$NDK" ]; then
-            sdkmanager "ndk;27.0.12077973"
-          fi
           curl -fsSL --retry 3 --retry-all-errors --max-time 120 -o "$RUNNER_TEMP/injector.zip" \
             "https://codeload.github.com/LostMyMind/CodecInjectorL2HC/zip/557078fcd2d12ded751b5ed7c1a02b52a785fb00"
           curl -fsSL --retry 3 --retry-all-errors --max-time 120 -o "$RUNNER_TEMP/encoder.zip" \
