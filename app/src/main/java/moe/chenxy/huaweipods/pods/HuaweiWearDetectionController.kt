@@ -63,6 +63,15 @@ object HuaweiWearDetectionController {
     fun parseState(stream: ByteArray): Boolean? =
         HuaweiFreeBuds5Controller.parseWearDetectionState(stream)
 
+    internal fun wornQuery() = framedPacket(byteArrayOf(0x2B, 0x25, 1, 0, 2, 0))
+
+    internal fun wornCount(response: ByteArray): Int? {
+        val fields = verifiedHeadsetFields(response, 0x25) ?: return null
+        // FreeClip 2 can swap logical ears. Only the sum is stable.
+        fun flag(tag: Int) = fields[tag]?.singleOrNull()?.toInt()?.takeIf { it in 0..1 }
+        return (flag(1) ?: return null) + (flag(2) ?: return null)
+    }
+
     fun setEnabled(
         context: Context,
         device: BluetoothDevice,

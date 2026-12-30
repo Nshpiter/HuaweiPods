@@ -14,6 +14,7 @@ class OfficialImageCatalogPolicyTest {
             HuaweiDeviceRoute.HUAWEI_FREEBUDS5 to "000141",
             HuaweiDeviceRoute.HUAWEI_FREEBUDS5I to "000145",
             HuaweiDeviceRoute.HUAWEI_FREEBUDS_SE4_ANC to "000169",
+            HuaweiDeviceRoute.HUAWEI_FREEBUDS_NEO to "000175",
             HuaweiDeviceRoute.HUAWEI_FREEBUDS6I to "000153",
             HuaweiDeviceRoute.HUAWEI_FREEBUDS6 to "000155",
             HuaweiDeviceRoute.HUAWEI_FREEBUDS_PRO2 to "000131",

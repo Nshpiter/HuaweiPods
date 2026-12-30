@@ -5,7 +5,7 @@ description: 在小米 HyperOS 上安装、启用并检查 HuaweiPods。
 
 # 快速开始
 
-HuaweiPods 是面向小米 HyperOS 的 Xposed 模块。从 1.2.0 起项目使用统一 APK，当前已接入 21 个型号（含 FreeClip 2 典藏版及 1.9.3 新增的 FreeBuds Pro 2）；各型号的实机验证程度和可用控制并不相同，请先查看[支持型号](../support/index.md)。
+HuaweiPods 是面向小米 HyperOS 的 Xposed 模块。当前 22 个型号共用一个 APK，具体功能请查看[支持型号](../support/index.md)。
 
 ::: warning 安装前确认
 HuaweiPods 需要正常工作的 LSPosed 环境，并会修改系统蓝牙相关进程的行为。请先确认你了解 Xposed 模块的启用、停用与恢复方式。
@@ -24,7 +24,7 @@ HyperOS 2 同时存在 Android 14 和 Android 15 版本，应以手机的 Androi
 
 从 [GitHub Releases](https://github.com/Nshpiter/HuaweiPods/releases) 或 LSPosed 仓库下载安装正式版，所有机型使用同一个 APK。首次安装会显示简短引导，用于检查 LSPosed 服务和两个核心蓝牙作用域；缺少项目时仍可继续，之后再到 LSPosed 补齐。
 
-从 1.9.5 起，正式版内置实验性 L2HC，仅在小米 HyperOS 4、Android 17、ARM64、4 KB 内存页环境启用。如需使用，请先停用独立 CodecInjector，安装后完整重启手机。已加载 L2HC 的蓝牙和设置进程需要重启才能更新。
+从 1.9.6 起，内置的实验性 L2HC 默认关闭，仅支持小米 HyperOS 4、Android 17、ARM64、4 KB 内存页。需要时先停用独立 CodecInjector 模块，再从「关于」右上角进入设置，开启「L2HC 编码」并完整重启手机。从 1.9.5 升级时也建议完整重启一次，以卸载旧版蓝牙钩子。
 
 ## 2. 启用 LSPosed 作用域
 
@@ -91,13 +91,25 @@ FreeClip、FreeClip 2 和 Eyewear 系列不提供传统主动降噪，看不到�
 
 FreeBuds 6i 在融合设备中心可直接选择默认、低音、高音或人声。点“音效”右侧的“自定义”或当前预设名，即可切换已保存的音效。FreeClip 2 在音效栏点“自定义”打开同一菜单。创建和编辑预设请到 HuaweiPods 的耳机详情页。
 
-FreeBuds 6i 的“音质优先”和“双设备连接”在耳机详情页设置。音质优先是耳机的连接偏好，开启后不代表已经切换到 L2HC。
+FreeBuds 6i 和 FreeBuds Neo 的“音质优先”和“双设备连接”在耳机详情页按回读结果显示。音质优先是耳机的连接偏好，开启后不代表已经切换到 L2HC。
+
+FreeClip 2 开启双设备连接后，可点「本次连接锁定」读取当前连接列表。锁定或解除都需耳机回读确认。此功能仅控制耳机，不强制切换手机扬声器或麦克风。
+
+FreeClip 2 和 FreeBuds Pro 5 开启佩戴检测后，双耳摘下时可暂停本机媒体；30 秒内重新佩戴时，仅尝试恢复由模块暂停的同一播放器。系统或播放器未提供有效状态时不自动恢复。
 
 ### 切换 AAC 与 L2HC
 
 已在 Redmi K70 移植系统搭配 FreeBuds 6i 上验证切换。将耳机设为当前媒体输出设备，暂停播放，在 HuaweiPods 耳机详情的“蓝牙音频编码”里选择 AAC 或 L2HC。等待页面读回实际编码后，再低音量播放。只有系统与耳机提供其他可选编码时才显示切换入口。
 
 选中 L2HC 后，“L2HC 码率”提供自适应和耳机声明支持的固定档位（320、640、960 kbps 的子集）。如无声或声音异常，请停止播放并切回 AAC。
+
+「回连时恢复 L2HC」按设备保存，仅在该设备是当前输出、未播放且系统已提供 L2HC 时尝试恢复。手动选择 AAC 会清除该偏好。
+
+### 高清空间音频（实验性）
+
+FreeClip 2、FreeBuds 6i、7i、Pro 5 和 Neo 在实际使用 L2HC 输出时可试用。安装[原版 CodecInjector 1.0.7-L2HC-1 APK](https://github.com/LostMyMind/CodecInjectorL2HC/releases/tag/1.0.7-L2HC-1) 提供 HVS 资源，保持其 LSPosed 模块停用。普通 L2HC 无需另装 APK。
+
+在耳机详情选择「高清空间音频 · 固定」下的场景。HVS 与「手机空间音效」互斥，切换输出或离开 L2HC 后退出。HVS 按 48 kHz 处理，蓝牙编码仍为 96 kHz；此处不提供头部跟踪。资源不可用时不会启用 HVS。
 
 ## 低时延更新说明
 

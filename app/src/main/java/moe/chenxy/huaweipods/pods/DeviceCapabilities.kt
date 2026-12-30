@@ -20,6 +20,7 @@ enum class HuaweiDeviceRoute {
     HUAWEI_FREEARC,
     HUAWEI_EYEWEAR,
     HUAWEI_EYEWEAR2,
+    HUAWEI_FREEBUDS_NEO,
     UNSUPPORTED,
 }
 
@@ -209,6 +210,12 @@ private val routeCapabilities = linkedMapOf(
         supportsLowLatencyControl = true,
         hasChargingCase = true,
     ),
+    HuaweiDeviceRoute.HUAWEI_FREEBUDS_NEO to HuaweiDeviceCapabilities(
+        displayName = "HUAWEI FreeBuds Neo",
+        aliases = setOf("huaweifreebudsneo", "freebudsneo"),
+        supportsRfcommBattery = true,
+        hasChargingCase = true,
+    ),
     HuaweiDeviceRoute.HUAWEI_FREEARC to HuaweiDeviceCapabilities(
         displayName = "HUAWEI FreeArc",
         aliases = setOf("huaweifreearc", "freearc"),
@@ -254,6 +261,7 @@ private val broadcastValueByRoute = mapOf(
     HuaweiDeviceRoute.HUAWEI_FREECLIP to "HUAWEI_FREECLIP",
     HuaweiDeviceRoute.HUAWEI_FREECLIP2 to "HUAWEI_FREECLIP2",
     HuaweiDeviceRoute.HUAWEI_FREEARC to "HUAWEI_FREEARC",
+    HuaweiDeviceRoute.HUAWEI_FREEBUDS_NEO to "HUAWEI_FREEBUDS_NEO",
     HuaweiDeviceRoute.HUAWEI_EYEWEAR to "HUAWEI_EYEWEAR",
     HuaweiDeviceRoute.HUAWEI_EYEWEAR2 to "HUAWEI_EYEWEAR2",
 )

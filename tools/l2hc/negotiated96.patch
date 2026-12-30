@@ -535,7 +535,12 @@ diff --git a/codec-l2hc/src/main/java/io/github/wxxsfxyzm/codecinjector/l2hc/L2h
 diff --git a/core/src/main/cpp/stack.cpp b/core/src/main/cpp/stack.cpp
 --- a/core/src/main/cpp/stack.cpp
 +++ b/core/src/main/cpp/stack.cpp
-@@ -115,7 +115,7 @@
+@@ -11,3 +11,4 @@
+ #include <stdint.h>
+ #include <string.h>
++#include <sys/system_properties.h>
+ #include <unistd.h>
+@@ -115,7 +116,7 @@
  void* end_session_backup;
  uint32_t encoder_rate;       // rate reported by the last codec encoder init
  bool encoder_rate_pending;   // that init precedes the next setup_codec
@@ -544,7 +549,75 @@ diff --git a/core/src/main/cpp/stack.cpp b/core/src/main/cpp/stack.cpp
  uint32_t configured_rate;    // rate of the last setup_codec, 0 when not a registered codec
  uint32_t session_rate;       // rate the running HAL session was started with, 0 when unknown
  bool session_started;
-@@ -438,7 +438,7 @@
+@@ -133,15 +134,22 @@
+     session_rate = 0;
+ }
+ bool observe_setup_codec(const void* config) {
++    // setup_codec 切回硬件编码时，可能在内部结束原来的软件会话。
++    const bool was_l2hc = session_started && session_registered;
+     bool result = reinterpret_cast<SetupCodec>(setup_codec_backup)(config);
++    if (!result) {
++        encoder_rate_pending = false;
++        return false;
++    }
+     const bool new_registered_codec = encoder_rate_pending;
+     configured_rate = encoder_rate_pending ? encoder_rate : 0;
+     encoder_rate_pending = false;
+     const bool registered = configured_rate != 0;
++    const bool ended_during_switch = was_l2hc && !registered && !session_started;
+     // 上游 03f5d17：software/offload 身份切换（含切回 AAC/LDAC）——栈重配时跳过
+     // start_session（"Ignore calling startSession()"），切到 AAC 会无声、切回外放。
+     // 这条对所有 codec 生效（registered 状态翻转即触发），补的是我们原来没覆盖的场景。
+-    if (session_started && registered != session_registered) {
++    if (ended_during_switch || (session_started && registered != session_registered)) {
+         info("session_switch", session_registered, registered);
+-        observe_end_session();
++        if (session_started) observe_end_session();
+         observe_start_session();
+@@ -289,6 +297,35 @@
++// 仅匹配已验证的 K40 移植版。QTI HIDL 2.0 的硬件路径拒绝编号 16，
++// 蓝牙栈在 A2DP 初始化时选择软件 PCM；不修改系统的分流属性。
++bool alioth_audio_stack(const dl_phdr_info* entry) {
++    char device[PROP_VALUE_MAX]{};
++    __system_property_get("ro.product.device", device);
++    if (strcmp(device, "alioth") != 0) return false;
++    char library[PROP_VALUE_MAX]{};
++    __system_property_get("ro.bluetooth.library_name", library);
++    if (strcmp(library, "libbluetooth_qti.so") != 0) return false;
++    constexpr unsigned char build_id[] = {
++        4, 0, 0, 0, 16, 0, 0, 0, NT_GNU_BUILD_ID, 0, 0, 0, 'G', 'N', 'U', 0,
++        0xe2, 0x91, 0x1f, 0xd0, 0x0d, 0x15, 0x2b, 0x41,
++        0x87, 0x28, 0xed, 0xd5, 0xb3, 0x74, 0x29, 0x31,
++    };
++    for (size_t i = 0; i < entry->dlpi_phnum; ++i) {
++        const auto& ph = entry->dlpi_phdr[i];
++        if (ph.p_type != PT_NOTE || !(ph.p_flags & PF_R)) continue;
++        const auto* notes = reinterpret_cast<const void*>(entry->dlpi_addr + ph.p_vaddr);
++        if (memmem(notes, ph.p_filesz, build_id, sizeof(build_id))) return true;
++    }
++    return false;
++}
++
++bool use_software_audio(void*) {
++    info("alioth_software_a2dp", 1, 0);
++    return false;
++}
++
+ struct Image {
+     bool found;
++    bool alioth;
+     uintptr_t base;
+ };
+ int find_image(dl_phdr_info* entry, size_t, void* context) {
+     if (!entry->dlpi_name || strcmp(entry->dlpi_name, kImage) != 0) return 0;
+@@ -295,5 +332,6 @@
+     auto* image = static_cast<Image*>(context);
+     image->found = true;
++    image->alioth = alioth_audio_stack(entry);
+     image->base = entry->dlpi_addr;
+     return 1;
+ }
+@@ -438,7 +476,7 @@
      // make_config 正好写 12 字节（vendor codec 信息元素）。
      // 把这 12 字节清零，45 字节区域的其余部分不动。
      uint8_t config[12] = {0};
@@ -553,6 +626,24 @@ diff --git a/core/src/main/cpp/stack.cpp b/core/src/main/cpp/stack.cpp
      memcpy(result, config, sizeof(config));
      if (logs_left(&vendor_logs)) {
          info("set_config_result", static_cast<int>(is_cap), plugin->index);
+@@ -693,6 +731,17 @@
+     install_session_restart(image.base);
+     install_generic_encoder(image.base);
+     install_start_req(image.base);
+     install_write_req(image.base);
++    if (image.alioth) {
++        void* offload = nullptr;
++        static void* original_offload = nullptr;
++        SymbolQuery query{"_ZN19ConfigInterfaceImpl20isA2DPOffloadEnabledEv", &offload};
++        if (resolve_symbols(kImage, image.base, &query, 1) == 1 && offload) {
++            const int rc = hook(offload, reinterpret_cast<void*>(&use_software_audio), &original_offload);
++            info("alioth_offload_policy", rc, original_offload != nullptr);
++        } else {
++            info("alioth_offload_unavailable", 0, 0);
++        }
++    }
+ }
+ void library_loaded(const char* name, void*) {
 diff --git a/codec-l2hc/src/test/cpp/l2hc_codec_info_test.cpp b/codec-l2hc/src/test/cpp/l2hc_codec_info_test.cpp
 --- a/codec-l2hc/src/test/cpp/l2hc_codec_info_test.cpp
 +++ b/codec-l2hc/src/test/cpp/l2hc_codec_info_test.cpp

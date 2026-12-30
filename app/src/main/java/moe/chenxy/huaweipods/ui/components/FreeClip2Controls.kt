@@ -39,18 +39,21 @@ import moe.chenxy.huaweipods.pods.FreeClip2SpatialAudioMode
 import moe.chenxy.huaweipods.pods.FreeClip2SpatialScene
 import moe.chenxy.huaweipods.pods.HuaweiFreeClip2Controller
 import moe.chenxy.huaweipods.pods.HuaweiDeviceRoute
+import moe.chenxy.huaweipods.pods.ConnectionLockState
+import moe.chenxy.huaweipods.ui.dialogs.responsiveOverlayDialogModifier
+import moe.chenxy.huaweipods.pods.HuaweiSharedControlClient
+import moe.chenxy.huaweipods.pods.HuaweiSharedControlPolicy
+import kotlinx.serialization.json.Json
 import moe.chenxy.huaweipods.pods.HuaweiEqualizerState
 import moe.chenxy.huaweipods.pods.readHuaweiEqualizerCustomPresets
 import moe.chenxy.huaweipods.pods.encodeHuaweiDeviceRouteForBroadcast
 import moe.chenxy.huaweipods.utils.miuiStrongToast.data.HuaweiPodsAction
 import top.yukonga.miuix.kmp.basic.Card
 import top.yukonga.miuix.kmp.basic.SmallTitle
-import top.yukonga.miuix.kmp.basic.Text
 import top.yukonga.miuix.kmp.preference.ArrowPreference
 import top.yukonga.miuix.kmp.preference.RadioButtonPreference
 import top.yukonga.miuix.kmp.preference.SwitchPreference
 import top.yukonga.miuix.kmp.overlay.OverlayDialog
-import top.yukonga.miuix.kmp.theme.MiuixTheme
 
 /** FreeClip 2-only controls backed by packets verified in the guided capture. */
 @Composable
@@ -149,12 +152,12 @@ fun FreeClip2Controls(address: String) {
             )
         }
 
-        FreeClip2SettingsGroups(settings)
+        FreeClip2SettingsGroups(settings, address)
     }
 }
 
 @Composable
-internal fun FreeClip2SettingsGroups(settings: FreeClip2BooleanUiState) {
+internal fun FreeClip2SettingsGroups(settings: FreeClip2BooleanUiState, address: String? = null) {
     Column(Modifier.fillMaxWidth()) {
         FreeClip2Section(R.string.freeclip2_smart_features) {
             listOf(
@@ -168,12 +171,20 @@ internal fun FreeClip2SettingsGroups(settings: FreeClip2BooleanUiState) {
         }
 
         FreeClip2Section(R.string.freeclip2_sound_and_connection) {
+            BooleanFeaturePreference(
+                title = R.string.freeclip2_low_latency,
+                feature = FreeClip2BooleanFeature.LOW_LATENCY,
+                state = settings,
+                summary = stringResource(R.string.freeclip2_state_hint),
+            )
             listOf(
-                FreeClip2BooleanFeature.LOW_LATENCY to R.string.freeclip2_low_latency,
                 FreeClip2BooleanFeature.DUAL_DEVICE to R.string.freeclip2_dual_device,
                 FreeClip2BooleanFeature.CASE_PROMPT_SOUND to R.string.freeclip2_case_prompt_sound,
             ).forEach { (feature, title) ->
                 BooleanFeaturePreference(title, feature, settings)
+                if (address != null && feature == FreeClip2BooleanFeature.DUAL_DEVICE && settings.values[feature] == true) {
+                    ConnectionLockPreference(address, settings)
+                }
             }
             ArrowPreference(
                 title = stringResource(R.string.freeclip2_refresh_settings),
@@ -182,12 +193,64 @@ internal fun FreeClip2SettingsGroups(settings: FreeClip2BooleanUiState) {
                 onClick = settings.refresh,
             )
         }
-        Text(
-            text = stringResource(R.string.freeclip2_state_hint),
-            color = MiuixTheme.colorScheme.onSurfaceVariantSummary,
-            style = MiuixTheme.textStyles.body2,
-            modifier = Modifier.padding(horizontal = 24.dp, vertical = 12.dp),
-        )
+    }
+}
+
+@Composable
+private fun ConnectionLockPreference(address: String, settings: FreeClip2BooleanUiState) {
+    val context = LocalContext.current
+    val device = remember(address) { context.freeClip2Device(address) } ?: return
+    var state by remember(address) { mutableStateOf<ConnectionLockState?>(null) }
+    var show by remember(address) { mutableStateOf(false) }
+    var loading by remember(address) { mutableStateOf(false) }
+    val title = stringResource(R.string.clip_lock_title)
+    fun request(id: String? = null, lock: Boolean = false) {
+        if (!settings.active || settings.busy) return
+        val ticket = settings.revision
+        loading = true
+        settings.writing = true
+        val operation = if (id == null) HuaweiSharedControlPolicy.LOCK_READ else HuaweiSharedControlPolicy.LOCK_SET
+        HuaweiSharedControlClient.request(
+            context, device, HuaweiDeviceRoute.HUAWEI_FREECLIP2, operation, name = id.orEmpty(), enabled = lock,
+        ) lockResult@{ bytes ->
+            loading = false
+            settings.writing = false
+            if (!settings.active || ticket != settings.revision) {
+                show = false
+                if (settings.active) settings.refresh()
+                return@lockResult
+            }
+            state = bytes?.let { runCatching { Json.decodeFromString<ConnectionLockState>(it.decodeToString()) }.getOrNull() }
+            show = id == null && state != null
+            if (state == null) Toast.makeText(context, R.string.clip_lock_unknown, Toast.LENGTH_SHORT).show()
+        }
+    }
+    val snapshot = state
+    ArrowPreference(
+        title = title,
+        summary = if (loading) stringResource(R.string.freeclip2_settings_loading)
+            else snapshot?.locked?.let { snapshot.devices[it] } ?: stringResource(R.string.clip_lock_read),
+        enabled = !settings.busy,
+        onClick = { request() },
+    )
+    if (snapshot == null) return
+    OverlayDialog(title = title, show = show, onDismissRequest = { if (!settings.busy) show = false }) {
+        Column(Modifier.then(responsiveOverlayDialogModifier())) {
+            snapshot.devices.forEach { (id, name) ->
+                RadioButtonPreference(
+                    title = name,
+                    selected = snapshot.locked == id,
+                    enabled = !settings.busy && snapshot.locked == null,
+                    onClick = { request(id, true) },
+                )
+            }
+            snapshot.locked?.let { id ->
+                ArrowPreference(
+                    title = stringResource(R.string.clip_unlock),
+                    enabled = !settings.busy, onClick = { request(id, false) },
+                )
+            }
+        }
     }
 }
 

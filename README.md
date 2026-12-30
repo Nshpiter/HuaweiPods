@@ -23,16 +23,19 @@ QQ群 `1022359908`
 
 HuaweiPods 是一个面向小米 / Redmi HyperOS 设备的 Xposed 模块，将华为耳机接入系统蓝牙详情页、连接弹窗、超级岛与融合设备中心。
 
-> 当前接入下列 21 个型号（含 FreeClip 2 典藏版），所有型号使用同一个 APK。FreeBuds Pro 2 和 FreeBuds 4 的实机验证范围见各自说明。
+> 下列 22 个型号（含 FreeClip 2 典藏版）共用一个 APK，各型号可用功能见表格。
 
-1.9.5 新增官方连接动画、FreeBuds 6i 音质优先与双设备设置，优化融合设备中心的降噪和自定义音效菜单，校正 FreeBuds 7i 降噪与通透档位。见[更新说明](https://github.com/Nshpiter/HuaweiPods/releases/tag/27-1.9.5)。
+1.9.6 新增 FreeBuds Neo 基础适配、FreeClip 2 本次连接锁定，以及 FreeClip 2 / FreeBuds Pro 5 摘戴暂停与恢复。见[更新说明](https://github.com/Nshpiter/HuaweiPods/releases/tag/28-1.9.6)。
 
-**L2HC（实验性）**：1.9.5 正式版已内置 AAC / L2HC 切换、码率选择和手机端固定声场，仅在小米 HyperOS 4、Android 17、ARM64、4 KB 内存页环境启用。已在 Redmi K70 移植系统搭配 FreeBuds 6i 上验证切换。请停用独立 CodecInjector，更新后重启手机，在耳机详情的「蓝牙音频编码」中切换。
+**L2HC（实验性）**：从 1.9.6 起默认关闭。仅支持小米 HyperOS 4、Android 17、ARM64、4 KB 内存页。请先停用独立 CodecInjector 模块，在 HuaweiPods「关于」右上角的设置中开启「L2HC 编码」并重启手机。普通 L2HC 无需其他 APK。
+
+**高清空间音频（实验性）**：仅提供 HVS 固定声场。需安装[原版 CodecInjector 1.0.7-L2HC-1](https://github.com/LostMyMind/CodecInjectorL2HC/releases/tag/1.0.7-L2HC-1) 提供资源，保持其 LSPosed 模块停用。详见[使用说明](https://github.com/Nshpiter/HuaweiPods/blob/main/docs/guide/getting-started.md)。
 
 ## 支持型号
 
 | 型号 | 当前能力 |
 | --- | --- |
+| HUAWEI FreeBuds Neo | 型号识别、电量、官方配色图片与连接动画；音质优先、双设备连接仅在耳机回读成功后显示，待实机验证 |
 | HUAWEI FreeBuds 3 | 电量、降噪开关、9 档降噪空间方向、双击手势与系统界面集成 |
 | HUAWEI FreeBuds 4 | 兼容适配：独立识别与官方配色图片、电量、降噪 / 关闭与轻度 / 均衡两档、双击 / 按住、佩戴检测、3 种音效；基于官方配置及 4E 共用协议，待本机型实测，[范围说明](docs/FREEBUDS4_COMPATIBILITY.md) |
 | HUAWEI FreeBuds 4E | 电量、降噪 / 关闭与轻度 / 均衡两档降噪、状态回读、左右耳双击与按住、佩戴检测、轻滑音量说明、3 种官方音效和官方配色图片 |

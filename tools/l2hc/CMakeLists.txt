@@ -30,7 +30,20 @@ function(apply_local_patch dir name)
 endfunction()
 apply_local_patch("${ROOT}" isolate)
 apply_local_patch("${ROOT}" negotiated96)
+apply_local_patch("${ROOT}" optin)
 apply_local_patch("${ENC}" encoder)
+
+# HVS wrapper by 极昼D (CodecInjectorL2HC 1.0.7-L2HC-1, GPLv3). No vendor blobs.
+set(HVS "${CMAKE_CURRENT_BINARY_DIR}/hvs")
+function(hvs_source name digest)
+    set(src "${HVS}/upstream/${name}")
+    file(DOWNLOAD "https://raw.githubusercontent.com/LostMyMind/CodecInjectorL2HC/85f51876dabaf6180df101c38462825b4f1d32f6/codec-l2hc/src/main/cpp/${name}"
+        "${src}" EXPECTED_HASH SHA256=${digest} TLS_VERIFY ON TIMEOUT 40)
+    file(COPY_FILE "${src}" "${HVS}/${name}")
+endfunction()
+hvs_source(hvs_stage.cpp f7937b3f6f833ad85d88ba6b25a110460b13b9f35755a82084454f2028ad7015)
+hvs_source(hvs_stage.h 6613e13edea8360a1355853da8d866d1a19ad6d0b867e74dfb0feb6cc9391883)
+apply_local_patch("${HVS}" hvs)
 
 set(CMAKE_LIBRARY_OUTPUT_DIRECTORY "${CMAKE_CURRENT_BINARY_DIR}/jniLibs/arm64-v8a")
 file(MAKE_DIRECTORY "${CMAKE_LIBRARY_OUTPUT_DIRECTORY}")
@@ -59,8 +72,8 @@ target_compile_features(port_core PUBLIC cxx_std_20)
 target_compile_options(port_core PRIVATE -fno-exceptions -fno-rtti -fvisibility=hidden)
 target_link_libraries(port_core PUBLIC xz log dl)
 add_subdirectory("${ROOT}/codec-l2hc/src/main/cpp" l2hc)
-target_include_directories(codec_l2hc PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}")
-add_library(hp_l2hc SHARED codecs.cpp)
+target_include_directories(codec_l2hc PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}" PUBLIC "${HVS}")
+add_library(hp_l2hc SHARED codecs.cpp "${HVS}/hvs_stage.cpp")
 add_dependencies(hp_l2hc l2hcV2)
 target_link_options(hp_l2hc PRIVATE
     "-Wl,--version-script=${CMAKE_CURRENT_SOURCE_DIR}/exports.map"

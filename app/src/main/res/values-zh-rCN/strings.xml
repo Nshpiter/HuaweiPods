@@ -24,6 +24,11 @@
     <string name="milink_low_latency_card_summary">用融合中心的查找耳机卡片快速切换低时延，仅在支持的机型上生效</string>
     <string name="bottom_popup">开盖底部弹窗</string>
     <string name="bottom_popup_summary">耳机开盖回连时，从底部滑出显示电量的卡片</string>
+    <string name="l2hc_support">L2HC 编码（实验性）</string>
+    <string name="l2hc_support_summary">更改后需重启手机。启用后可在耳机详情中选择 L2HC。</string>
+    <string name="l2hc_alioth_summary">启用后，部分 K40 系统会对所有蓝牙媒体设备使用软件编码，可能增加耗电。更改后需重启手机。</string>
+    <string name="l2hc_config_unavailable">无法读写 L2HC 设置，请检查 LSPosed 连接</string>
+    <string name="l2hc_restart">已保存，重启手机后生效</string>
     <string name="bottom_popup_connected">已连接</string>
     <string name="low_latency_enabled">已开启</string>
     <string name="low_latency_disabled">已关闭</string>

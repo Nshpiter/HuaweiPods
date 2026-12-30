@@ -3,17 +3,40 @@ package moe.chenxy.huaweipods.pods
 import android.bluetooth.BluetoothDevice
 import android.content.Context
 import android.content.Intent
+import android.media.AudioAttributes
+import android.media.AudioDeviceInfo
+import android.media.AudioManager
 import android.os.Handler
 import android.os.Looper
 import java.util.concurrent.atomic.AtomicBoolean
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
 import kotlinx.serialization.encodeToString
 import kotlinx.serialization.json.Json
 import moe.chenxy.huaweipods.BuildConfig
+import moe.chenxy.huaweipods.hook.Log
 import moe.chenxy.huaweipods.utils.miuiStrongToast.data.HuaweiPodsAction
 import moe.chenxy.huaweipods.utils.miuiStrongToast.data.sendIdentitySharingBroadcast
 
 internal object HuaweiSharedControlHost {
     private val handler = Handler(Looper.getMainLooper())
+    private val preparingHvs = AtomicBoolean()
+    private val lockPending = AtomicBoolean()
+
+    // A2DP 协商成功不代表系统会把媒体送到耳机。只记录输出类型，不记录名称和地址。
+    private fun mediaOutputTypes(context: Context): String = runCatching {
+        val media = AudioAttributes.Builder().setUsage(AudioAttributes.USAGE_MEDIA).build()
+        val audio = context.getSystemService(AudioManager::class.java) ?: return "unknown"
+        audio.getAudioDevicesForAttributes(media).joinToString(",") {
+            when (it.type) {
+                AudioDeviceInfo.TYPE_BLUETOOTH_A2DP -> "A2DP"
+                AudioDeviceInfo.TYPE_BUILTIN_SPEAKER -> "speaker"
+                else -> it.type.toString()
+            }
+        }.ifEmpty { "none" }
+    }.getOrDefault("unknown")
+
     fun handle(
         context: Context,
         device: BluetoothDevice,
@@ -44,8 +67,9 @@ internal object HuaweiSharedControlHost {
         }
         fun replyPlayback(state: PhoneSpatialState?) {
             val codec = if (state?.currentOutput == false) null else currentA2dpCodec(context, device)
-            if (state == null) return reply(codec?.encodeToByteArray())
-            reply(Json.encodeToString(PlaybackStatus(codec, state)).encodeToByteArray())
+            val occupied = state == null && PhoneSpatial.codecSlotOccupied
+            if (state == null && !occupied) return reply(codec?.encodeToByteArray())
+            reply(Json.encodeToString(PlaybackStatus(codec, state, occupied)).encodeToByteArray())
         }
         val codecWrite = operation == HuaweiSharedControlPolicy.CODEC_SET
         if (codecWrite || operation == HuaweiSharedControlPolicy.BITRATE_SET) {
@@ -55,12 +79,29 @@ internal object HuaweiSharedControlHost {
             val accepted = runCatching {
                 if (codecWrite) control.selectCodec(device, name) else control.selectBitrate(device, kbps)
             }.getOrDefault(false)
-            if (!accepted) return reply(null)
+            if (!accepted) {
+                if (codecWrite) Log.w("HuaweiPods-L2HC", "Codec request rejected: $name media=${mediaOutputTypes(context)}")
+                return reply(null)
+            }
 
-            // 设置偏好是异步操作；连续两次读到目标状态才确认，不强制断开耳机。
+            // 仅在 K80 至尊版手动切换后持续读到 AAC 时，补发一次由系统协商格式的请求。
+            var canNegotiate = codecWrite && name == "L2HC" && android.os.Build.DEVICE == "dali"
+            val revision = control.codecRevision
             fun verify(remaining: Int, matched: Boolean) {
-                if (!stillCurrent() || PhoneSpatial.provider !== control) return reply(null)
+                if (!stillCurrent() || PhoneSpatial.provider !== control || control.codecRevision != revision) {
+                    if (codecWrite) Log.w("HuaweiPods-L2HC", "Codec check cancelled: device or selection changed")
+                    return reply(null)
+                }
                 val state = runCatching { control.update(device, null) }.getOrNull()
+                if (canNegotiate) {
+                    canNegotiate = state?.currentOutput == true && state.activeCodec == "AAC" && state.selectable
+                    if (canNegotiate && remaining == 5) {
+                        canNegotiate = false
+                        val sent = runCatching { control.selectCodec(device, name, negotiateFormat = true) }
+                            .getOrDefault(false)
+                        Log.i("HuaweiPods-L2HC", "L2HC format negotiation retry sent=$sent")
+                    }
+                }
                 val matches = state?.currentOutput == true && if (codecWrite) {
                     state.activeCodec == name
                 } else {
@@ -70,10 +111,17 @@ internal object HuaweiSharedControlHost {
                 when {
                     (matched && matches) || remaining == 0 -> {
                         val confirmed = matched && matches
-                        android.util.Log.i("HuaweiPods-L2HC", "operation=$operation confirmed=$confirmed " +
-                            "output=${state?.currentOutput} codec=${state?.activeCodec} " +
+                        val output = if (codecWrite) " requested=$name media=${mediaOutputTypes(context)}" else ""
+                        Log.i("HuaweiPods-L2HC", "operation=$operation confirmed=$confirmed$output " +
+                            "a2dpActive=${state?.currentOutput} codec=${state?.activeCodec} " +
                             "preferred=${state?.preferredKbps} actual=${state?.bitrateKbps}")
-                        if (confirmed) replyPlayback(state) else reply(null)
+                        if (!confirmed) return reply(null)
+                        // 两次读回均为 L2HC 才记住偏好，不把已发送的请求当成成功。
+                        if (codecWrite && name == "L2HC" && control.setRestoreL2hc(device, true)) {
+                            replyPlayback(state.copy(restoreL2hc = true))
+                        } else {
+                            replyPlayback(state)
+                        }
                     }
                     else -> handler.postDelayed({ verify(remaining - 1, matches) }, 550L)
                 }
@@ -81,16 +129,60 @@ internal object HuaweiSharedControlHost {
             handler.postDelayed({ verify(8, false) }, if (codecWrite) 900L else 200L)
             return
         }
+        if (operation == HuaweiSharedControlPolicy.LOCK_READ || operation == HuaweiSharedControlPolicy.LOCK_SET) {
+            val write = operation == HuaweiSharedControlPolicy.LOCK_SET
+            if (route != HuaweiDeviceRoute.HUAWEI_FREECLIP2 || !stillCurrent() ||
+                (write && (name.length != 17 || !intent.hasExtra("enabled"))) ||
+                !lockPending.compareAndSet(false, true)
+            ) return reply(null)
+            FreeClipConnectionLock.request(context, device, name.takeIf { write }, enabled, stillCurrent) { state ->
+                lockPending.set(false)
+                reply(state?.let { Json.encodeToString(it).encodeToByteArray() })
+            }
+            return
+        }
+        if (operation == HuaweiSharedControlPolicy.HVS_SET) {
+            val control = PhoneSpatial.provider ?: return reply(null)
+            val base = route.hvsRoomBase ?: return reply(null)
+            if (!stillCurrent() || presetId !in 0..5 || control.update(device, null)?.available != true ||
+                !preparingHvs.compareAndSet(false, true)
+            ) return reply(null)
+            val room = if (presetId == 0) -1 else base + presetId - 1
+            val revision = control.codecRevision
+            val deadline = android.os.SystemClock.elapsedRealtime() + 6_000
+            CoroutineScope(Dispatchers.IO).launch {
+                val ready = room < 0 || runCatching { control.prepareHvs() }.getOrDefault(false)
+                // 回连策略、当前输出和编码变更都归蓝牙主线程管理。
+                handler.post {
+                    preparingHvs.set(false)
+                    if (!ready || !stillCurrent() || PhoneSpatial.provider !== control ||
+                        revision != control.codecRevision || android.os.SystemClock.elapsedRealtime() > deadline
+                    ) return@post reply(null)
+                    val state = runCatching {
+                        if (!control.setHvs(device, room)) return@runCatching null
+                        control.update(device, null)?.takeIf { it.available && it.hvsScene == presetId }
+                    }.getOrNull()
+                    if (state == null) reply(null) else replyPlayback(state)
+                }
+            }
+            return
+        }
         val spatialWrite = operation == HuaweiSharedControlPolicy.PHONE_SPATIAL_SET
-        if (operation == HuaweiSharedControlPolicy.CODEC_READ || spatialWrite) {
+        val restoreWrite = operation == HuaweiSharedControlPolicy.CODEC_RESTORE_SET
+        if (operation == HuaweiSharedControlPolicy.CODEC_READ || spatialWrite || restoreWrite) {
             if (!route.isSupported || !stillCurrent() ||
-                (!BuildConfig.L2HC_PILOT && route != HuaweiDeviceRoute.HUAWEI_FREEBUDS6I) ||
-                (spatialWrite && !intent.hasExtra("enabled"))
+                (spatialWrite && preparingHvs.get()) ||
+                (!BuildConfig.L2HC_PILOT && !HuaweiSharedControlPolicy.supportsConnectionSettings(route)) ||
+                ((spatialWrite || restoreWrite) && !intent.hasExtra("enabled"))
             ) return reply(null)
             val state = runCatching {
-                PhoneSpatial.provider?.update(device, enabled.takeIf { spatialWrite })
+                val control = PhoneSpatial.provider
+                if (restoreWrite && control?.setRestoreL2hc(device, enabled) != true) return reply(null)
+                control?.update(device, enabled.takeIf { spatialWrite })
             }.getOrNull()
-            if (spatialWrite && state?.enabled != enabled) return reply(null)
+            if ((spatialWrite && state?.enabled != enabled) ||
+                (restoreWrite && state?.restoreL2hc != enabled)
+            ) return reply(null)
             return replyPlayback(state)
         }
         if (operation == HuaweiSharedControlPolicy.LOW_LATENCY_SET) {
@@ -113,6 +205,8 @@ internal object HuaweiSharedControlHost {
                 context, device, route, query,
                 description = "shared-control $operation",
                 responseWindowMs = 1_500L,
+                freshReply = route == HuaweiDeviceRoute.HUAWEI_FREEBUDS_NEO,
+                shouldWrite = stillCurrent,
                 keepSocket = true,
                 responseComplete = {
                     HuaweiSharedControlPolicy.verifiedResponse(operation, it, presetId, enabled, name, gains)

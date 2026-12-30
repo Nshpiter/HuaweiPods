@@ -149,7 +149,7 @@ private fun BottomPopupContent(
 
     var visible by remember { mutableStateOf(false) }
     var finished by remember { mutableStateOf(false) }
-    var battery by remember { mutableStateOf(BatteryParams()) }
+    var battery by remember(target.address) { mutableStateOf(BatteryParams()) }
     var artworkRevision by remember { mutableStateOf(0) }
 
     fun close() {
@@ -211,10 +211,6 @@ private fun BottomPopupContent(
     // 进场：首帧布局完成后再滑入。
     LaunchedEffect(Unit) {
         visible = true
-    }
-    // 切换到新设备：先清空旧电量，等新设备的广播回填。
-    LaunchedEffect(target.address) {
-        battery = BatteryParams()
     }
     // 自动关闭；key 为设备地址，切换设备时重新计时。
     LaunchedEffect(target.address) {

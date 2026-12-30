@@ -1,0 +1,34 @@
+--- a/hvs_stage.cpp
++++ b/hvs_stage.cpp
+@@ -43,4 +43,4 @@
+ constexpr int kSourceBuiltin = 2;
+-constexpr char kExternalLibPath[] = "/data/misc/bluetooth/libaudio_hvs_1_5.so";
+-constexpr char kExternalAssetDir[] = "/data/misc/bluetooth/hvs";
++char kExternalLibPath[512]{};
++char kExternalAssetDir[512]{};
+ constexpr char kBuiltinAssetDir[] = "/data/misc/bluetooth/hvs_builtin";
+@@ -409,3 +409,3 @@
+     if (g_lib || g_state || g_scratch || g_hrtf || g_reverb) close_locked();
+-    const int groups[] = {kSourceExternal, kSourceBuiltin};
++    const int groups[] = {kSourceExternal};
+     for (int group : groups) {
+@@ -621,2 +621,13 @@
++bool preload(const char* library, const char* assets) {
++    std::lock_guard<std::mutex> lock(g_lock);
++    if (g_ready) return true;
++    if (!library || !assets || library[0] != '/' || assets[0] != '/' ||
++        strlen(library) >= sizeof(kExternalLibPath) ||
++        strlen(assets) >= sizeof(kExternalAssetDir)) return false;
++    strcpy(kExternalLibPath, library);
++    strcpy(kExternalAssetDir, assets);
++    return ensure_init_locked();
++}
++
+ void set_enabled(bool on) {
+     std::lock_guard<std::mutex> lock(g_lock);
+--- a/hvs_stage.h
++++ b/hvs_stage.h
+@@ -14,2 +14,3 @@
+ void set_enabled(bool enabled);
++bool preload(const char* library, const char* assets);
+ bool enabled();

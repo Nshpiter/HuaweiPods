@@ -46,7 +46,6 @@ public:
         }
     }
 
-private:
     static int read24(const uint8_t* p) {
         return (p[0] | (p[1] << 8) | ((p[2] ^ 0x80) << 16)) - 8388608;
     }
@@ -58,6 +57,7 @@ private:
         p[2] = bits >> 16;
     }
 
+private:
     float delay(unsigned n) const { return history[(cursor + history.size() - n) % history.size()]; }
     std::array<float, 2048> history{};
     unsigned cursor = 0;

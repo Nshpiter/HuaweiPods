@@ -3,16 +3,15 @@ package io.github.wxxsfxyzm.codecinjector.core;
 import android.app.Application;
 import android.bluetooth.BluetoothCodecConfig;
 import android.bluetooth.BluetoothCodecType;
-import android.os.Build;
 import android.os.Handler;
 import android.os.Looper;
-import android.system.Os;
-import android.system.OsConstants;
 import android.util.Log;
 import io.github.wxxsfxyzm.codecinjector.l2hc.L2hcFeature;
 import io.github.wxxsfxyzm.codecinjector.l2hc.SpatialControl;
 import java.util.List;
+import moe.chenxy.huaweipods.config.ConfigManager;
 import moe.chenxy.huaweipods.hook.Api102HookEntry;
+import moe.chenxy.huaweipods.pods.PhoneSpatial;
 
 // Based on CodecInjectorL2HC 557078f (GPLv3).
 public final class PortRuntime extends Api102HookEntry {
@@ -22,16 +21,20 @@ public final class PortRuntime extends Api102HookEntry {
     private String host;
     private volatile L2hcFeature feature;
     private List<CodecInfo> codecs;
+    private static native boolean nativeOptIn();
 
     @Override public void onModuleLoaded(ModuleLoadedParam param) {
         super.onModuleLoaded(param);
         String process = param.getProcessName();
         if (!BLUETOOTH.equals(process) && !SETTINGS.equals(process)) return;
-        if (Build.VERSION.SDK_INT != 37 || !android.os.Process.is64Bit()
-                || !"arm64-v8a".equals(Build.SUPPORTED_ABIS[0])
-                || !"Xiaomi".equalsIgnoreCase(Build.MANUFACTURER)
-                || Os.sysconf(OsConstants._SC_PAGESIZE) != 4096) return;
         try {
+            if (!PhoneSpatial.supportsL2hcPlatform()) return;
+            // Check before registering codec types or loading the native Bluetooth hooks.
+            if (!getRemotePreferences(ConfigManager.PREFS_NAME)
+                    .getBoolean(PhoneSpatial.PREF_L2HC_ENABLED, false)) {
+                log(Log.INFO, TAG, "L2HC disabled; using system codecs in " + process);
+                return;
+            }
             BluetoothCodecConfig.class.getDeclaredField("mEncoderFormat");
             String os = (String) Class.forName("android.os.SystemProperties")
                     .getMethod("get", String.class).invoke(null, "ro.mi.os.version.name");
@@ -43,6 +46,7 @@ public final class PortRuntime extends Api102HookEntry {
             Object existing = BluetoothCodecType.class.getDeclaredMethod("createFromType", int.class)
                     .invoke(null, candidate.codec().index);
             if (existing != null) {
+                if (BLUETOOTH.equals(process)) PhoneSpatial.codecSlotOccupied = true;
                 Log.w(TAG, "Codec slot already in use. Skipping L2HC.");
                 return;
             }
@@ -52,7 +56,7 @@ public final class PortRuntime extends Api102HookEntry {
             if (BLUETOOTH.equals(process)) CodecTypes.installStatusEncoderFormat(this, codecs);
             host = process;
         } catch (Throwable error) {
-            Log.w(TAG, "L2HC unavailable", error);
+            log(Log.WARN, TAG, "L2HC unavailable", error);
         }
     }
 
@@ -73,11 +77,15 @@ public final class PortRuntime extends Api102HookEntry {
                 feature.onSettings(this, loader);
             } else {
                 System.loadLibrary("hp_l2hc");
+                if (!nativeOptIn()) {
+                    log(Log.WARN, TAG, "Native Bluetooth API unavailable; leaving system stack alone");
+                    return;
+                }
                 Handler handler = new Handler(Looper.getMainLooper());
                 handler.post(() -> startBluetooth(loader, handler, 0));
             }
         } catch (Throwable error) {
-            Log.e(TAG, "L2HC load failed", error);
+            log(Log.ERROR, TAG, "L2HC load failed", error);
         }
     }
 
@@ -92,9 +100,9 @@ public final class PortRuntime extends Api102HookEntry {
             BluetoothHost bluetooth = new BluetoothHost(this, app, handler, loader, codecs);
             feature.onBluetooth(bluetooth);
             SpatialControl.install(bluetooth);
-            Log.i(TAG, "L2HC controls ready");
+            log(Log.INFO, TAG, "L2HC controls ready");
         } catch (Throwable error) {
-            Log.e(TAG, "L2HC controls unavailable", error);
+            log(Log.ERROR, TAG, "L2HC controls unavailable", error);
         }
     }
 }

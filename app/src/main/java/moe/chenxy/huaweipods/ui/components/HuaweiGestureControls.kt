@@ -15,14 +15,17 @@ import android.os.Looper
 import android.widget.Toast
 import androidx.annotation.StringRes
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberUpdatedState
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
@@ -48,6 +51,7 @@ import moe.chenxy.huaweipods.pods.encodeHuaweiDeviceRouteForBroadcast
 import moe.chenxy.huaweipods.utils.miuiStrongToast.data.HuaweiPodsAction
 import top.yukonga.miuix.kmp.basic.BasicComponent
 import top.yukonga.miuix.kmp.basic.Card
+import top.yukonga.miuix.kmp.basic.SmallTitle
 import top.yukonga.miuix.kmp.basic.Text
 import top.yukonga.miuix.kmp.preference.SwitchPreference
 import top.yukonga.miuix.kmp.theme.MiuixTheme
@@ -94,96 +98,99 @@ fun HuaweiGestureControls(
         prefs.edit().putBoolean(wearDetectionKey, confirmed).apply()
     }
 
-    Card(modifier = modifier) {
-        Column(modifier = Modifier.fillMaxWidth()) {
-            Text(
-                text = stringResource(R.string.huawei_gesture_controls_title),
-                color = MiuixTheme.colorScheme.onSurface,
-                style = MiuixTheme.textStyles.title2,
-                modifier = Modifier.padding(start = 24.dp, end = 24.dp, top = 16.dp, bottom = 4.dp),
-            )
+    val perSideActions = layout.tapKinds.size + (if (layout.hasSwipe) 1 else 0) +
+        (if (layout.hasModernLongPressControls) 1 else 0)
+    val separateSides = perSideActions > 1
+    var selectedSide by rememberSaveable(route, address) { mutableStateOf(HuaweiGestureSide.LEFT) }
 
-            if (layout.tapKinds.isNotEmpty()) {
-                FreeBuds7iSectionTitle(R.string.huawei_gesture_tap_section)
-                layout.tapKinds.forEach { kind ->
-                    HuaweiGestureSide.entries.forEach { side ->
+    Column(modifier = modifier) {
+        SmallTitle(
+            text = stringResource(R.string.huawei_gesture_controls_title),
+            insideMargin = PaddingValues(horizontal = 16.dp, vertical = 8.dp),
+        )
+        Card(modifier = Modifier.fillMaxWidth()) {
+            if (separateSides) {
+                val glasses = route == HuaweiDeviceRoute.HUAWEI_EYEWEAR2
+                PodChoiceTabs(
+                    tabs = listOf(
+                        stringResource(if (glasses) R.string.huawei_gesture_left_side else R.string.huawei_gesture_left_ear),
+                        stringResource(if (glasses) R.string.huawei_gesture_right_side else R.string.huawei_gesture_right_ear),
+                    ),
+                    selectedTabIndex = selectedSide.ordinal,
+                    onTabSelected = { selectedSide = HuaweiGestureSide.entries[it] },
+                    modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp).padding(top = 16.dp, bottom = 4.dp),
+                )
+            }
+            HuaweiGestureSide.entries.forEach { side ->
+                if (separateSides && side != selectedSide) return@forEach
+                key(route, address, side) {
+                    layout.tapKinds.forEach { kind ->
                         TapActionPreference(
-                            route = route,
-                            address = address,
-                            kind = kind,
-                            side = side,
-                            prefs = prefs,
-                            confirmedAction = confirmedReadback.tapActions[HuaweiTapSlot(kind, side)],
+                            route, address, kind, side, prefs, separateSides,
+                            confirmedReadback.tapActions[HuaweiTapSlot(kind, side)],
+                        )
+                    }
+                    if (layout.hasModernLongPressControls) {
+                        ModernEarbudsLongPressPreference(
+                            route, address, side, prefs, separateSides, confirmedReadback.longPressActions[side],
+                        )
+                    }
+                    if (layout.hasSwipe) {
+                        SwipeActionPreference(
+                            route, address, side, prefs, separateSides, confirmedReadback.swipeActions[side],
                         )
                     }
                 }
             }
-
-            if (layout.hasSwipe) {
-                FreeBuds7iSectionTitle(R.string.huawei_gesture_swipe_section)
-                HuaweiGestureSide.entries.forEach { side ->
-                    SwipeActionPreference(
+        }
+        if (layout.hasFixedSwipeVolume || layout.hasModernPinchControls ||
+            layout.hasModernSwipeVolumeToggle || layout.hasWearDetection
+        ) {
+            SmallTitle(
+                text = stringResource(R.string.huawei_gesture_shared),
+                insideMargin = PaddingValues(start = 16.dp, end = 16.dp, top = 16.dp, bottom = 8.dp),
+            )
+            Card(modifier = Modifier.fillMaxWidth()) {
+                if (layout.hasFixedSwipeVolume) {
+                    BasicComponent(
+                        title = stringResource(R.string.huawei_gesture_any_earbud_swipe),
+                        summary = stringResource(R.string.huawei_gesture_action_volume_up_down),
+                    )
+                }
+                if (layout.hasModernPinchControls || layout.hasModernSwipeVolumeToggle) {
+                    ModernEarbudsGestureControls(
                         route = route,
                         address = address,
-                        side = side,
                         prefs = prefs,
-                        confirmedAction = confirmedReadback.swipeActions[side],
+                        showPinchControls = layout.hasModernPinchControls,
+                        showSwipeVolumeToggle = layout.hasModernSwipeVolumeToggle,
+                    )
+                }
+
+                if (layout.hasWearDetection) {
+                    GestureTogglePreference(
+                        stateKey = wearDetectionKey,
+                        title = stringResource(R.string.huawei_gesture_wear_detection),
+                        initialValue = wearDetection,
+                        onChange = { enabled, complete ->
+                            context.sendWearDetection(route, address, enabled) { success ->
+                                if (success) {
+                                    wearDetection = enabled
+                                    prefs.edit().putBoolean(wearDetectionKey, enabled).apply()
+                                }
+                                complete(success)
+                            }
+                        },
                     )
                 }
             }
-
-            if (layout.hasFixedSwipeVolume) {
-                FreeBuds7iSectionTitle(R.string.huawei_gesture_light_swipe_section)
-                GestureInfoPreference(
-                    title = stringResource(R.string.huawei_gesture_any_earbud_swipe),
-                    summary = stringResource(R.string.huawei_gesture_action_volume_up_down),
-                )
-            }
-
-            if (layout.hasModernLongPressControls ||
-                layout.hasModernPinchControls ||
-                layout.hasModernSwipeVolumeToggle
-            ) {
-                ModernEarbudsGestureControls(
-                    route = route,
-                    address = address,
-                    prefs = prefs,
-                    showLongPressControls = layout.hasModernLongPressControls,
-                    showPinchControls = layout.hasModernPinchControls,
-                    showSwipeVolumeToggle = layout.hasModernSwipeVolumeToggle,
-                    confirmedActions = confirmedReadback.longPressActions,
-                )
-            }
-
-            if (layout.hasWearDetection) {
-                FreeBuds7iSectionTitle(R.string.huawei_gesture_smart_wear_section)
-                GestureTogglePreference(
-                    stateKey = wearDetectionKey,
-                    title = stringResource(R.string.huawei_gesture_wear_detection),
-                    initialValue = wearDetection,
-                    onChange = { enabled, complete ->
-                        context.sendWearDetection(route, address, enabled) { success ->
-                            if (success) {
-                                wearDetection = enabled
-                                prefs.edit().putBoolean(wearDetectionKey, enabled).apply()
-                            }
-                            complete(success)
-                        }
-                    },
-                )
-            }
-
+        }
+        if (!route.supportsGestureStateReadback()) {
             Text(
-                text = stringResource(
-                    if (route.supportsGestureStateReadback()) {
-                        R.string.huawei_gesture_readback_hint
-                    } else {
-                        R.string.huawei_gesture_local_state_hint
-                    },
-                ),
+                text = stringResource(R.string.huawei_gesture_local_state_hint),
                 color = MiuixTheme.colorScheme.onSurfaceVariantSummary,
                 style = MiuixTheme.textStyles.body2,
-                modifier = Modifier.padding(horizontal = 24.dp, vertical = 12.dp),
+                modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp),
             )
         }
     }
@@ -259,7 +266,8 @@ private fun TapActionPreference(
     kind: HuaweiGestureKind,
     side: HuaweiGestureSide,
     prefs: SharedPreferences,
-    confirmedAction: HuaweiTapAction? = null,
+    separateSides: Boolean,
+    confirmedAction: HuaweiTapAction?,
 ) {
     val actions = remember(route, kind) { HuaweiTapAction.availableFor(route, kind) }
     if (actions.isEmpty()) return
@@ -274,6 +282,9 @@ private fun TapActionPreference(
     val context = LocalContext.current
     GestureChoicePreference(
         title = stringResource(tapTitleRes(kind, side)),
+        rowTitle = if (separateSides) stringResource(
+            if (kind == HuaweiGestureKind.DOUBLE_TAP) R.string.huawei_gesture_double else R.string.huawei_gesture_triple,
+        ) else stringResource(tapTitleRes(kind, side)),
         selected = selected,
         values = actions,
         label = { stringResource(it.labelRes()) },
@@ -303,7 +314,8 @@ private fun SwipeActionPreference(
     address: String,
     side: HuaweiGestureSide,
     prefs: SharedPreferences,
-    confirmedAction: HuaweiSwipeAction? = null,
+    separateSides: Boolean,
+    confirmedAction: HuaweiSwipeAction?,
 ) {
     val actions = remember(route) { HuaweiSwipeAction.availableFor(route) }
     if (actions.isEmpty()) return
@@ -316,6 +328,7 @@ private fun SwipeActionPreference(
     val context = LocalContext.current
     GestureChoicePreference(
         title = stringResource(swipeTitleRes(side)),
+        rowTitle = stringResource(if (separateSides) R.string.huawei_gesture_swipe else swipeTitleRes(side)),
         selected = selected,
         values = actions,
         label = { stringResource(it.labelRes()) },
@@ -344,33 +357,12 @@ private fun ModernEarbudsGestureControls(
     route: HuaweiDeviceRoute,
     address: String,
     prefs: SharedPreferences,
-    showLongPressControls: Boolean,
     showPinchControls: Boolean,
     showSwipeVolumeToggle: Boolean,
-    confirmedActions: Map<HuaweiGestureSide, FreeBudsPro3LongPressAction>,
 ) {
     val context = LocalContext.current
-    if (showLongPressControls) {
-        FreeBuds7iSectionTitle(
-            if (route.isHoldGestureRoute()) {
-                R.string.huawei_gesture_hold_section
-            } else {
-                R.string.huawei_gesture_pro3_long_press_section
-            },
-        )
-        HuaweiGestureSide.entries.forEach { side ->
-            ModernEarbudsLongPressPreference(
-                route = route,
-                address = address,
-                side = side,
-                prefs = prefs,
-                confirmedAction = confirmedActions[side],
-            )
-        }
-    }
 
     if (showPinchControls) {
-        FreeBuds7iSectionTitle(R.string.huawei_gesture_pro3_pinch_section)
         FreeBudsPro3GestureToggle.entries.forEach { gesture ->
             val key = remember(route, address, gesture) {
                 modernTogglePreferenceKey(route, address, gesture)
@@ -411,7 +403,8 @@ private fun ModernEarbudsLongPressPreference(
     address: String,
     side: HuaweiGestureSide,
     prefs: SharedPreferences,
-    confirmedAction: FreeBudsPro3LongPressAction? = null,
+    separateSides: Boolean,
+    confirmedAction: FreeBudsPro3LongPressAction?,
 ) {
     val actions = remember(route) { FreeBudsPro3LongPressAction.availableFor(route) }
     if (actions.isEmpty()) return
@@ -427,6 +420,11 @@ private fun ModernEarbudsLongPressPreference(
     val context = LocalContext.current
     GestureChoicePreference(
         title = stringResource(longPressTitleRes(route, side)),
+        rowTitle = stringResource(when {
+            !separateSides -> longPressTitleRes(route, side)
+            route.isHoldGestureRoute() -> R.string.huawei_gesture_hold
+            else -> R.string.huawei_gesture_long_press
+        }),
         selected = selected,
         values = actions,
         label = { stringResource(it.labelRes()) },
@@ -451,13 +449,9 @@ private fun ModernEarbudsLongPressPreference(
 }
 
 @Composable
-private fun GestureInfoPreference(title: String, summary: String) {
-    BasicComponent(title = title, summary = summary)
-}
-
-@Composable
 private fun <T> GestureChoicePreference(
     title: String,
+    rowTitle: String,
     selected: T,
     values: List<T>,
     label: @Composable (T) -> String,
@@ -467,6 +461,7 @@ private fun <T> GestureChoicePreference(
     selected = selected,
     values = values,
     label = label,
+    inlineTitle = rowTitle,
     errorRes = R.string.huawei_gesture_send_failed,
     onSelected = onSelected,
 )

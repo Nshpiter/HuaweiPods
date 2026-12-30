@@ -31,6 +31,7 @@ object HuaweiHfpController {
     private const val TAG = "HuaweiPods-HuaweiHfp"
     private const val ANC_CONFIRM_DELAY_MS = 450L
     private const val ANC_REFRESH_MIN_INTERVAL_MS = 750L
+    private const val BATTERY_REFRESH_MIN_INTERVAL_MS = 10_000L
     private const val BACKGROUND_BATTERY_REFRESH_INTERVAL_MS = 30_000L
     private const val GESTURE_CONFIRM_DELAY_MS = 300L
     private const val GESTURE_REFRESH_MIN_INTERVAL_MS = 750L
@@ -53,6 +54,7 @@ object HuaweiHfpController {
     private var context: Context? = null
     private var device: BluetoothDevice? = null
     private var sessionRoute = HuaweiDeviceRoute.UNSUPPORTED
+    private var wearPlayback: WearPlaybackMonitor? = null
     private var receiverRegistered = false
     @Volatile
     private var currentBattery: BatteryParams? = null
@@ -80,7 +82,7 @@ object HuaweiHfpController {
     private var deviceIdentityPublished = false
     private var deviceInfoQueryUnavailableLogged = false
     private var currentDeviceInfoIdentity: HuaweiDeviceInfoIdentity? = null
-    private var sessionGeneration = 0L
+    @Volatile private var sessionGeneration = 0L
     private var lowLatencyAutoApplyRequest: LowLatencyAutoApplyRequest? = null
     private var lowLatencyAppliedGeneration: Long? = null
     private val lowLatencyWritePolicy = LowLatencyWritePolicy()
@@ -145,6 +147,8 @@ object HuaweiHfpController {
     }
 
     fun closeForHotReload() {
+        wearPlayback?.close()
+        wearPlayback = null
         backgroundBatteryRefreshActive = false
         mainHandler.removeCallbacksAndMessages(null)
         cancelPendingSmartAudioSpatialWrite()
@@ -443,6 +447,8 @@ object HuaweiHfpController {
     fun disconnectedPod(context: Context, device: BluetoothDevice): Boolean {
         return synchronized(sessionStateLock) {
             if (this.device?.address != device.address) return@synchronized false
+            wearPlayback?.close()
+            wearPlayback = null
             if (sessionRoute == HuaweiDeviceRoute.HUAWEI_FREEBUDS3) {
                 freeBuds3SnapshotStore.markDisconnected(
                     context = context,
@@ -1385,6 +1391,10 @@ object HuaweiHfpController {
         sessionRoute = route
         registerReceiver()
         startBackgroundBatteryRefresh()
+        if (newSession) {
+            wearPlayback?.close()
+            wearPlayback = WearPlaybackMonitor.start(this.context ?: context, device, route)
+        }
     }
 
     private fun restoreFreeBuds3StateAfterProcessRestart(
@@ -1435,7 +1445,8 @@ object HuaweiHfpController {
         if (!sessionRoute.supportsRfcommBattery) return
         if (batteryRequestInFlight) return
         val now = SystemClock.elapsedRealtime()
-        if (now - lastBatteryRequestAt < 10_000L) return
+        val firstRequest = lastBatteryRequestAt == 0L
+        if (!firstRequest && now - lastBatteryRequestAt < BATTERY_REFRESH_MIN_INTERVAL_MS) return
         lastBatteryRequestAt = now
         val requestedAddress = currentDevice.address
         val requestedRoute = sessionRoute
@@ -1445,6 +1456,7 @@ object HuaweiHfpController {
             context = currentContext,
             device = currentDevice,
             route = requestedRoute,
+            initialRead = firstRequest && currentBattery == null,
             onBattery = { battery ->
                 if (isCurrentSession(requestedGeneration, requestedAddress, requestedRoute)) {
                     device?.let { activeDevice ->

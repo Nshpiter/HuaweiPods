@@ -23,6 +23,11 @@
     <string name="milink_low_latency_card_summary">Use the Find Earbuds card to toggle low latency on supported models</string>
     <string name="bottom_popup">Bottom connection popup</string>
     <string name="bottom_popup_summary">Slide up a bottom card with battery levels when the earbuds reconnect after opening the case</string>
+    <string name="l2hc_support">L2HC codec (experimental)</string>
+    <string name="l2hc_support_summary">Restart after changing this setting. When enabled, select L2HC in earphone details.</string>
+    <string name="l2hc_alioth_summary">On some K40 builds this uses software encoding for all Bluetooth media devices, which may increase power use. Restart after changing this setting.</string>
+    <string name="l2hc_config_unavailable">L2HC settings unavailable. Check the LSPosed connection.</string>
+    <string name="l2hc_restart">Saved. Restart the phone to apply changes.</string>
     <string name="bottom_popup_connected">Connected</string>
     <string name="low_latency_enabled">On</string>
     <string name="low_latency_disabled">Off</string>

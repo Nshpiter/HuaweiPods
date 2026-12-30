@@ -1,16 +1,28 @@
 package moe.chenxy.huaweipods.ui.pages
 
+import android.widget.Toast
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.MutableState
+import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.dp
+import io.github.libxposed.service.XposedService
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import moe.chenxy.huaweipods.R
 import moe.chenxy.huaweipods.config.ConfigManager
+import moe.chenxy.huaweipods.pods.PhoneSpatial
 import moe.chenxy.huaweipods.ui.AppLocale
 import top.yukonga.miuix.kmp.basic.SmallTitle
 import top.yukonga.miuix.kmp.preference.ArrowPreference
@@ -23,6 +35,7 @@ import top.yukonga.miuix.kmp.preference.SwitchPreference
 @Composable
 fun SettingsPage(
     modifier: Modifier = Modifier,
+    xposedService: XposedService? = null,
     contentPadding: PaddingValues = PaddingValues(0.dp),
     desktopIconHidden: MutableState<Boolean> = mutableStateOf(false),
     onDesktopIconHiddenChange: (Boolean) -> Unit = {},
@@ -135,6 +148,7 @@ fun SettingsPage(
                 checked = checkUpdatesOnLaunch.value,
                 onCheckedChange = { onCheckUpdatesOnLaunchChange(it) },
             )
+            if (PhoneSpatial.supportsL2hcPlatform()) L2hcPreference(xposedService)
         }
 
         section(R.string.settings_notifications) {
@@ -200,6 +214,52 @@ fun SettingsPage(
             }
         }
     }
+}
+
+@Composable
+private fun L2hcPreference(service: XposedService?) {
+    val context = LocalContext.current
+    val scope = rememberCoroutineScope()
+    var enabled by remember(service) { mutableStateOf<Boolean?>(null) }
+    var saving by remember(service) { mutableStateOf(false) }
+    // 只认蓝牙进程启动时能读取的远程值，避免本地开关与实际配置不一致。
+    LaunchedEffect(service) {
+        enabled = withContext(Dispatchers.IO) {
+            runCatching {
+                service?.getRemotePreferences(ConfigManager.PREFS_NAME)
+                    ?.getBoolean(PhoneSpatial.PREF_L2HC_ENABLED, false)
+            }.getOrNull()
+        }
+    }
+    SwitchPreference(
+        title = stringResource(R.string.l2hc_support),
+        summary = stringResource(
+            when {
+                enabled == null -> R.string.l2hc_config_unavailable
+                android.os.Build.DEVICE == "alioth" -> R.string.l2hc_alioth_summary
+                else -> R.string.l2hc_support_summary
+            },
+        ),
+        checked = enabled == true,
+        enabled = enabled != null && !saving,
+        onCheckedChange = { requested ->
+            if (service == null || saving) return@SwitchPreference
+            saving = true
+            scope.launch {
+                val saved = withContext(Dispatchers.IO) {
+                    runCatching {
+                        val prefs = service.getRemotePreferences(ConfigManager.PREFS_NAME)
+                        prefs.edit().putBoolean(PhoneSpatial.PREF_L2HC_ENABLED, requested).commit() &&
+                            prefs.getBoolean(PhoneSpatial.PREF_L2HC_ENABLED, !requested) == requested
+                    }.getOrDefault(false)
+                }
+                saving = false
+                if (saved) enabled = requested
+                val message = if (saved) R.string.l2hc_restart else R.string.l2hc_config_unavailable
+                Toast.makeText(context, message, Toast.LENGTH_LONG).show()
+            }
+        },
+    )
 }
 
 private fun LazyListScope.section(title: Int, content: @Composable () -> Unit) {

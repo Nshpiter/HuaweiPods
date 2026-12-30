@@ -1,6 +1,7 @@
 {
   global:
     native_init;
+    Java_io_github_wxxsfxyzm_codecinjector_core_PortRuntime_nativeOptIn;
     Java_io_github_wxxsfxyzm_codecinjector_l2hc_L2hcNative_*;
   local: *;
 };
