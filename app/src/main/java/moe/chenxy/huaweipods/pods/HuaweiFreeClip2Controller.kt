@@ -14,6 +14,8 @@ object HuaweiFreeClip2Controller {
     private val SOUND_EFFECT_STATE_QUERY = hex("5A0005002B4A02008C46")
     private val HEAD_MOTION_QUERY = hex("5A0006002BB401010B289B")
     private val NOISY_VOLUME_QUERY = hex("5A0005002B8801009182")
+    private val WEAR_STATE_QUERY = hex("5A0007002B250100020078CA")
+    private const val STOP_RINGING_ATTEMPTS = 3
 
     // 2026-07-29 FreeClip 2 抓包同时包含这些查询与状态返回；只复用相同字段的编解码。
     private val booleanReadbackCodecs = linkedMapOf(
@@ -150,9 +152,93 @@ object HuaweiFreeClip2Controller {
         return latest
     }
 
+    /**
+     * 查找耳机：2B5D [1]=耳机,动作；2B5E [1]=耳机，回复 [2]=耳机,状态。
+     * 动作与状态的取值相反于直觉：0=响铃，1=停止。2026-12-25 已在 FreeClip 2 真机确认。
+     */
+    internal fun ringPacket(earbud: FreeClip2Earbud, ringing: Boolean): ByteArray = byteArrayOf(
+        0x5A, 0, 7, 0, 0x2B, 0x5D, 1, 2, earbud.protocolValue.toByte(), if (ringing) 0 else 1,
+    ).withCrc16Xmodem()
+
+    internal fun ringStateQueryPacket(earbud: FreeClip2Earbud): ByteArray = byteArrayOf(
+        0x5A, 0, 6, 0, 0x2B, 0x5E, 1, 1, earbud.protocolValue.toByte(),
+    ).withCrc16Xmodem()
+
+    /** 佩戴查询放在最后；收到它的回复时，前面的响铃状态回复也已到达。 */
+    internal fun findStateQueryPacket(): ByteArray =
+        FreeClip2Earbud.entries.fold(byteArrayOf()) { bytes, earbud -> bytes + ringStateQueryPacket(earbud) } +
+            WEAR_STATE_QUERY
+
+    internal fun parseFindState(stream: ByteArray): FreeClip2FindState {
+        val ringing = mutableMapOf<FreeClip2Earbud, Boolean>()
+        val worn = mutableMapOf<FreeClip2Earbud, Boolean>()
+        frames(stream).forEach { frame ->
+            if (frame.u8OrNull(4) != 0x2B) return@forEach
+            when (frame.u8OrNull(5)) {
+                0x5E -> {
+                    if (frame.size != RING_STATE_FRAME_SIZE || frame.u8(6) != 2 || frame.u8(7) != 2) return@forEach
+                    val earbud = FreeClip2Earbud.entries.firstOrNull { it.protocolValue == frame.u8(8) }
+                        ?: return@forEach
+                    frame.u8(9).asBoolean()?.let { stopped -> ringing[earbud] = !stopped }
+                }
+                0x25 -> {
+                    val fields = frame.settingFields() ?: return@forEach
+                    FreeClip2Earbud.entries.forEach { earbud ->
+                        fields[earbud.protocolValue + 1]?.asBoolean()?.let { worn[earbud] = it }
+                    }
+                }
+            }
+        }
+        return FreeClip2FindState(ringing, worn)
+    }
+
+    /** 没有收到任何可识别的回复时返回 null。 */
+    internal fun requestFindState(
+        context: Context, device: BluetoothDevice, keepSocket: Boolean,
+        onState: (FreeClip2FindState?) -> Unit,
+    ) = requestReadback(
+        context, device, findStateQueryPacket(),
+        { bytes -> parseFindState(bytes).takeIf { it.ringing.isNotEmpty() || it.worn.isNotEmpty() } },
+        isComplete = { it.worn.isNotEmpty() },
+        keepSocket = keepSocket,
+        onState,
+    )
+
+    /** 调用方必须先确认目标耳机未佩戴；响铃期间保留连接。 */
+    internal fun startRinging(
+        context: Context, device: BluetoothDevice, earbud: FreeClip2Earbud, onConfirmed: (Boolean) -> Unit,
+    ) = setRinging(context, device, earbud, ringing = true, onConfirmed)
+
+    internal fun stopRinging(
+        context: Context, device: BluetoothDevice, earbud: FreeClip2Earbud, onConfirmed: (Boolean) -> Unit,
+    ) {
+        fun attempt(remaining: Int) {
+            setRinging(context, device, earbud, ringing = false) { confirmed ->
+                if (confirmed || remaining <= 1) onConfirmed(confirmed) else attempt(remaining - 1)
+            }
+        }
+        attempt(STOP_RINGING_ATTEMPTS)
+    }
+
+    private fun setRinging(
+        context: Context, device: BluetoothDevice, earbud: FreeClip2Earbud, ringing: Boolean,
+        onConfirmed: (Boolean) -> Unit,
+    ) = requestReadback(
+        context, device, ringPacket(earbud, ringing) + ringStateQueryPacket(earbud),
+        { parseFindState(it).ringing[earbud] },
+        // 保留的连接里可能有旧状态通知，等到目标状态出现才算完成。
+        isComplete = { it == ringing },
+        keepSocket = ringing,
+    ) { onConfirmed(it == ringing) }
+
     private fun <T : Any> requestSetting(
         context: Context, device: BluetoothDevice, packet: ByteArray,
         parser: (ByteArray) -> T?, onState: (T?) -> Unit,
+    ) = requestReadback(context, device, packet, parser, isComplete = { true }, keepSocket = false, onState)
+
+    private fun <T : Any> requestReadback(
+        context: Context, device: BluetoothDevice, packet: ByteArray,
+        parser: (ByteArray) -> T?, isComplete: (T) -> Boolean, keepSocket: Boolean, onState: (T?) -> Unit,
     ) {
         var delivered = false
         fun deliver(state: T?) {
@@ -164,8 +250,9 @@ object HuaweiFreeClip2Controller {
         HuaweiL2capAncController.requestRawPacketOnce(
             context, device, HuaweiDeviceRoute.HUAWEI_FREECLIP2, packet.copyOf(),
             description = "freeclip2 device-setting", responseWindowMs = 1_500L,
-            responseComplete = { parser(it) != null },
-            onComplete = { if (!it) deliver(null) }, onResponse = { deliver(parser(it)) },
+            responseComplete = { parser(it)?.let(isComplete) == true },
+            onComplete = { if (!it) deliver(null) }, keepSocket = keepSocket,
+            onResponse = { deliver(parser(it)) },
         )
     }
 
@@ -463,6 +550,14 @@ enum class FreeClip2BooleanFeature(
         (if (enabled) enabledPacket else disabledPacket).copyOf()
 }
 
+enum class FreeClip2Earbud(val protocolValue: Int) { LEFT(0), RIGHT(1) }
+
+/** 缺少的键表示耳机没有报告该状态，不能当作 false。 */
+data class FreeClip2FindState(
+    val ringing: Map<FreeClip2Earbud, Boolean>,
+    val worn: Map<FreeClip2Earbud, Boolean>,
+)
+
 enum class FreeClip2HeadMotionGesture(val field: Int) { NOD(3), SHAKE(4) }
 
 enum class FreeClip2HeadMotionAction(val protocolValue: Int) {
@@ -568,6 +663,7 @@ enum class FreeClip2SoundEffect(
 
 private const val HEADER_SIZE = 5
 private const val CHECKSUM_SIZE = 2
+private const val RING_STATE_FRAME_SIZE = 12
 private const val SPATIAL_AUDIO_RESPONSE_SIZE = 11
 private const val SOUND_EFFECT_RESPONSE_SIZE = 3
 private val SPATIAL_AUDIO_RESPONSE_PREFIX = hex("2BB40101180201")
