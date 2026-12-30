@@ -133,6 +133,7 @@ object HuaweiL2capAncController {
         context: Context,
         device: BluetoothDevice,
         route: HuaweiDeviceRoute,
+        initialRead: Boolean,
         onBattery: (BatteryParams) -> Unit,
         onComplete: ((Boolean) -> Unit)? = null,
     ) {
@@ -140,20 +141,25 @@ object HuaweiL2capAncController {
             notifyComplete(onComplete, false)
             return
         }
+        fun parse(response: ByteArray) = HuaweiRfcommResponseParser.parseBattery(
+            response,
+            includeCase = route.hasChargingCase,
+            useReportedEarbudAvailability = route.usesReportedEarbudAvailability,
+        )
+        var received = false
         enqueueWrite(
             context = context,
             device = device,
             route = route,
             packet = packet,
             description = "battery-query",
-            onComplete = onComplete,
+            onComplete = { written -> onComplete?.invoke(written && received) },
             responseWindowMs = 1_500L,
+            responseComplete = if (initialRead) ({ parse(it) != null }) else null,
+            retryMissingResponse = initialRead,
             onResponse = { response ->
-                val battery = HuaweiRfcommResponseParser.parseBattery(
-                    response,
-                    includeCase = route.hasChargingCase,
-                    useReportedEarbudAvailability = route.usesReportedEarbudAvailability,
-                )
+                val battery = parse(response)
+                received = battery != null
                 logInfo(
                     context.applicationContext ?: context,
                     "Huawei battery response bytes=${response.size} parsed=${battery != null} device=${device.address}",
@@ -305,6 +311,8 @@ object HuaweiL2capAncController {
         responseComplete: ((ByteArray) -> Boolean)? = null,
         onComplete: ((Boolean) -> Unit)? = null,
         keepSocket: Boolean = false,
+        freshReply: Boolean = false,
+        shouldWrite: () -> Boolean = { true },
         onResponse: (ByteArray) -> Unit,
     ) {
         enqueueWrite(
@@ -314,6 +322,8 @@ object HuaweiL2capAncController {
             packet = packet,
             description = description,
             keepSocket = keepSocket,
+            freshReply = freshReply,
+            shouldWrite = shouldWrite,
             responseWindowMs = responseWindowMs,
             responseComplete = responseComplete,
             onComplete = onComplete,
@@ -360,6 +370,8 @@ object HuaweiL2capAncController {
         responseComplete: ((ByteArray) -> Boolean)? = null,
         onResponse: ((ByteArray) -> Unit)? = null,
         shouldWrite: () -> Boolean = { true },
+        retryMissingResponse: Boolean = false,
+        freshReply: Boolean = false,
     ) {
         val requestGeneration = transportGeneration.snapshot()
         val appContext = context.applicationContext ?: context
@@ -371,7 +383,7 @@ object HuaweiL2capAncController {
             notifyComplete(onComplete, false)
             return
         }
-        logInfo(appContext, "Huawei ANC enqueue $description keepSocket=$keepSocket device=${device.address}")
+        if (!freshReply) logInfo(appContext, "Huawei ANC enqueue $description keepSocket=$keepSocket device=${device.address}")
         runCatching {
             synchronized(submissionLock) {
                 if (!transportGeneration.isCurrent(requestGeneration)) {
@@ -392,25 +404,44 @@ object HuaweiL2capAncController {
                         return@worker
                     }
                     runCatching {
-                        logInfo(appContext, "Huawei ANC worker started $description keepSocket=$keepSocket device=${device.address}")
-                        val currentSocket = ensureSocket(device, requestGeneration)
-                        ensureCurrentTransportGeneration(requestGeneration)
-                        // 建链可能较慢；发送前再次拒绝被新用户操作取代的命令。
-                        if (!shouldWrite()) {
-                            notifyComplete(onComplete, false)
-                            return@worker
+                        if (!freshReply) logInfo(appContext, "Huawei ANC worker started $description keepSocket=$keepSocket device=${device.address}")
+                        fun writePacket(): BluetoothSocket? {
+                            val currentSocket = ensureSocket(device, requestGeneration, freshReply, shouldWrite)
+                            ensureCurrentTransportGeneration(requestGeneration)
+                            // 建链可能较慢；发送前再次拒绝被新用户操作取代的命令。
+                            if (!shouldWrite()) {
+                                notifyComplete(onComplete, false)
+                                return null
+                            }
+                            // 在串行队列里丢弃查询前已到达的推送，不能把旧的 2B25 当作本次答复。
+                            if (freshReply) {
+                                val input = currentSocket.inputStream
+                                val pending = input.available()
+                                if (pending > 8192 || (pending > 0 && input.skip(pending.toLong()) != pending.toLong())) {
+                                    closeSocket()
+                                    notifyComplete(onComplete, false)
+                                    return null
+                                }
+                            }
+                            currentSocket.outputStream.write(packet)
+                            currentSocket.outputStream.flush()
+                            ensureCurrentTransportGeneration(requestGeneration)
+                            return currentSocket
                         }
-                        currentSocket.outputStream.write(packet)
-                        currentSocket.outputStream.flush()
-                        ensureCurrentTransportGeneration(requestGeneration)
-                        val hex = packet.toHexString()
-                        RfcommLog.d(appContext, "RFCOMM/TX", "$description $hex")
+                        val currentSocket = writePacket() ?: return@worker
+                        val hex = if (freshReply) "" else packet.toHexString()
+                        if (!freshReply) RfcommLog.d(appContext, "RFCOMM/TX", "$description $hex")
                         if (responseWindowMs > 0L && onResponse != null) {
-                            val response = collectSocketResponse(
-                                currentSocket,
-                                responseWindowMs,
-                                responseComplete,
-                            )
+                            var response = collectSocketResponse(currentSocket, responseWindowMs, responseComplete)
+                            // 首次电量可能遇到刚连上就失效的 SPP。先换连接补读一次，再放行后续查询。
+                            if (retryMissingResponse && responseComplete != null && !responseComplete(response)) {
+                                ensureCurrentTransportGeneration(requestGeneration)
+                                closeSocket()
+                                logInfo(appContext, "Huawei $description missing reply; retrying on fresh socket")
+                                val freshSocket = writePacket() ?: return@worker
+                                response = collectSocketResponse(freshSocket, responseWindowMs, responseComplete)
+                                if (!responseComplete(response)) closeSocket()
+                            }
                             ensureCurrentTransportGeneration(requestGeneration)
                             mainHandler.post {
                                 if (transportGeneration.isCurrent(requestGeneration)) {
@@ -419,7 +450,7 @@ object HuaweiL2capAncController {
                             }
                         }
                         ensureCurrentTransportGeneration(requestGeneration)
-                        logInfo(
+                        if (!freshReply) logInfo(
                             appContext,
                             "Huawei ANC RFCOMM write finished $description keepSocket=$keepSocket socket=$socketLabel packet=$hex device=${device.address}"
                         )
@@ -460,11 +491,13 @@ object HuaweiL2capAncController {
     private fun ensureSocket(
         device: BluetoothDevice,
         requestGeneration: Long,
+        quiet: Boolean,
+        shouldWrite: () -> Boolean,
     ): BluetoothSocket {
         ensureCurrentTransportGeneration(requestGeneration)
         val currentSocket = socket
         if (currentSocket != null && deviceAddress == device.address) {
-            Log.w(TAG, "Huawei ANC reusing RFCOMM socket label=$socketLabel device=${device.address}")
+            if (!quiet) Log.w(TAG, "Huawei ANC reusing RFCOMM socket label=$socketLabel device=${device.address}")
             return currentSocket
         }
 
@@ -473,6 +506,7 @@ object HuaweiL2capAncController {
         for (candidate in socketCandidates(device)) {
             repeat(RFCOMM_CONNECT_ATTEMPTS) { attempt ->
                 ensureCurrentTransportGeneration(requestGeneration)
+                if (!shouldWrite()) throw CancellationException("Request no longer active")
                 Log.w(
                     TAG,
                     "Huawei ANC connecting RFCOMM label=${candidate.label} attempt=${attempt + 1} device=${device.address}"

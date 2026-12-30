@@ -345,7 +345,7 @@ private const val CHECKSUM_SIZE = 2
 private const val DEFAULT_CUSTOM_EQ_NAME = "HuaweiPods EQ"
 private val MAC_ADDRESS = Regex("^[0-9A-Fa-f]{2}(?::[0-9A-Fa-f]{2}){5}$")
 
-private fun framedPacket(body: ByteArray): ByteArray {
+internal fun framedPacket(body: ByteArray): ByteArray {
     val payloadLength = body.size + 1
     require(payloadLength <= 0xFFFF)
     val withoutCrc = byteArrayOf(
@@ -381,7 +381,14 @@ private fun verifiedFrames(stream: ByteArray): Sequence<ByteArray> = sequence {
     }
 }
 
-private fun parseFields(frame: ByteArray, start: Int, endExclusive: Int): Map<Int, ByteArray> {
+internal fun verifiedHeadsetFields(stream: ByteArray, command: Int): Map<Int, ByteArray>? =
+    verifiedFrames(stream).lastOrNull { it.u8OrNull(4) == 0x2B && it.u8OrNull(5) == command }
+        ?.let { parseFields(it, 6, it.size - CHECKSUM_SIZE, rejectDuplicates = true) }
+        ?.takeIf { it.isNotEmpty() }
+
+private fun parseFields(
+    frame: ByteArray, start: Int, endExclusive: Int, rejectDuplicates: Boolean = false,
+): Map<Int, ByteArray> {
     val fields = linkedMapOf<Int, ByteArray>()
     var offset = start
     while (offset + 2 <= endExclusive) {
@@ -389,7 +396,7 @@ private fun parseFields(frame: ByteArray, start: Int, endExclusive: Int): Map<In
         val length = frame[offset + 1].u8()
         val valueStart = offset + 2
         val valueEnd = valueStart + length
-        if (valueEnd > endExclusive) return emptyMap()
+        if (valueEnd > endExclusive || (rejectDuplicates && type in fields)) return emptyMap()
         fields[type] = frame.copyOfRange(valueStart, valueEnd)
         offset = valueEnd
     }

@@ -43,7 +43,7 @@
     <string name="freeclip2_low_latency">低时延模式</string>
     <string name="freeclip2_dual_device">双设备连接</string>
     <string name="freeclip2_case_prompt_sound">充电盒提示音</string>
-    <string name="freeclip2_state_hint">开关显示耳机回读状态，进入页面或返回前台时刷新。低时延在本模块成功开启后，会在下次连接时自动应用。</string>
+    <string name="freeclip2_state_hint">在此开启后，下次连接时自动启用</string>
     <string name="freeclip2_refresh_settings">刷新耳机状态</string>
     <string name="freeclip2_refresh_summary">从智慧音频返回后自动更新，也可点击重新读取</string>
     <string name="freeclip2_settings_loading">正在读取耳机状态…</string>
@@ -65,4 +65,8 @@
     <string name="freeclip2_find_worn">这只耳机正戴着，请先摘下</string>
     <string name="freeclip2_find_start_unconfirmed">耳机没有确认开始响铃，正在停止</string>
     <string name="freeclip2_find_stop_unconfirmed">耳机没有确认停止响铃，请点击重试，或放回盒中合盖</string>
+    <string name="clip_lock_title">本次连接锁定</string>
+    <string name="clip_lock_read">轻触读取已连接设备</string>
+    <string name="clip_lock_unknown">未能确认锁定状态</string>
+    <string name="clip_unlock">解除锁定</string>
 </resources>

@@ -43,7 +43,7 @@
     <string name="freeclip2_low_latency">Low latency mode</string>
     <string name="freeclip2_dual_device">Dual-device connection</string>
     <string name="freeclip2_case_prompt_sound">Case prompt sound</string>
-    <string name="freeclip2_state_hint">Switches show device readback and refresh when you open or return to this page. Low latency is reapplied on reconnect after it is successfully enabled here.</string>
+    <string name="freeclip2_state_hint">When enabled here, reapplies on reconnect.</string>
     <string name="freeclip2_refresh_settings">Refresh headset state</string>
     <string name="freeclip2_refresh_summary">Refreshes when returning from Smart Audio; tap to read again</string>
     <string name="freeclip2_settings_loading">Reading headset state…</string>
@@ -65,4 +65,8 @@
     <string name="freeclip2_find_worn">This earbud is being worn. Take it off first.</string>
     <string name="freeclip2_find_start_unconfirmed">The earbuds did not confirm the sound started. Stopping it.</string>
     <string name="freeclip2_find_stop_unconfirmed">The earbuds did not confirm the sound stopped. Tap to retry, or put them in the case and close the lid.</string>
+    <string name="clip_lock_title">Lock current connection</string>
+    <string name="clip_lock_read">Tap to read connected devices</string>
+    <string name="clip_lock_unknown">Could not confirm connection lock</string>
+    <string name="clip_unlock">Unlock</string>
 </resources>

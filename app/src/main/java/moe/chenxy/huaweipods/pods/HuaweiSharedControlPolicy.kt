@@ -12,8 +12,12 @@ internal object HuaweiSharedControlPolicy {
     const val LOW_LATENCY_SET = "low_latency_set"
     const val CODEC_READ = "codec_read"
     const val CODEC_SET = "codec_set"
+    const val CODEC_RESTORE_SET = "codec_restore_set"
     const val BITRATE_SET = "bitrate_set"
     const val PHONE_SPATIAL_SET = "phone_spatial_set"
+    const val HVS_SET = "hvs_set"
+    const val LOCK_READ = "lock_read"
+    const val LOCK_SET = "lock_set"
     const val QUALITY_READ = "quality_read"
     const val QUALITY_SET = "quality_set"
     const val DUAL_READ = "dual_read"
@@ -34,16 +38,20 @@ internal object HuaweiSharedControlPolicy {
         route == HuaweiDeviceRoute.HUAWEI_FREEBUDS6I ||
             route == HuaweiDeviceRoute.HUAWEI_FREEBUDS_SE4_ANC
 
+    fun supportsConnectionSettings(route: HuaweiDeviceRoute): Boolean =
+        route == HuaweiDeviceRoute.HUAWEI_FREEBUDS6I || route == HuaweiDeviceRoute.HUAWEI_FREEBUDS_NEO
+
     fun validNonce(value: String?): Boolean = value != null &&
         runCatching { UUID.fromString(value).toString() == value }.getOrDefault(false)
 
     fun query(route: HuaweiDeviceRoute, operation: String): ByteArray? {
+        connectionSetting(operation)?.let { return if (supportsConnectionSettings(route)) it.query() else null }
         if (!supports(route)) return null
         return when (operation) {
             EQ_READ, EQ_PRESET, EQ_CUSTOM -> HuaweiEqualizerCodec.stateQueryPacket()
             WIND_READ, WIND_SET -> HuaweiWindNoiseReductionController.queryPacket()
                 .takeIf { route.supportsWindNoiseReduction }
-            else -> connectionSetting(operation)?.takeIf { route == HuaweiDeviceRoute.HUAWEI_FREEBUDS6I }?.query()
+            else -> null
         }
     }
 
@@ -55,6 +63,8 @@ internal object HuaweiSharedControlPolicy {
         gains: List<Int>,
         enabled: Boolean,
     ): ByteArray? = when {
+        supportsConnectionSettings(route) && (operation == QUALITY_SET || operation == DUAL_SET) ->
+            connectionSetting(operation)?.packet(enabled)
         !supports(route) -> null
         operation == EQ_PRESET -> HuaweiEqualizerCodec.buildBuiltInPresetPacket(route, presetId)
         operation == EQ_CUSTOM -> HuaweiEqualizerCodec.customWriteOperation(route)?.let {
@@ -62,8 +72,6 @@ internal object HuaweiSharedControlPolicy {
         }
         operation == WIND_SET && route.supportsWindNoiseReduction ->
             HuaweiWindNoiseReductionController.setPacket(enabled)
-        route == HuaweiDeviceRoute.HUAWEI_FREEBUDS6I && !isRead(operation) ->
-            connectionSetting(operation)?.packet(enabled)
         else -> null
     }
 

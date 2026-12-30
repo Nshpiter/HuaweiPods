@@ -23,13 +23,28 @@
     <string name="freebuds6i_quality_first">Prioritize sound quality</string>
     <string name="freebuds6i_codec">Bluetooth audio codec</string>
     <string name="phone_audio_codec">Bluetooth audio codec</string>
+    <string name="phone_codec_switching">Switching to %1$s</string>
     <string name="phone_codec_restart">Bluetooth is running an older module. Restart your phone.</string>
     <string name="phone_codec_no_aac">Using L2HC. AAC is unavailable on this connection.</string>
     <string name="l2hc_bitrate">L2HC bitrate</string>
+    <string name="l2hc_restore">Restore L2HC on reconnect</string>
+    <string name="l2hc_slot_occupied">The system or another module has reserved this codec slot. HuaweiPods did not load its own L2HC codec.</string>
     <string name="l2hc_adaptive">Adaptive</string>
     <string name="phone_codec_rejected">Codec change not confirmed. Pause playback and try again.</string>
     <string name="phone_bitrate_rejected">Bitrate change not confirmed. Check the active codec.</string>
     <string name="phone_field_title">Phone spatial effect</string>
+    <string name="hvs_title">HD spatial audio · Fixed</string>
+    <string-array name="hvs_scenes">
+        <item>Off</item>
+        <item>Fidelity</item>
+        <item>Audiobook</item>
+        <item>Cinema</item>
+        <item>Concert hall</item>
+        <item>Low power</item>
+    </string-array>
+    <string name="hvs_unavailable">HVS unavailable. Check L2HC output and the original CodecInjector 1.0.7-L2HC-1 installation.</string>
+    <string name="hvs_active">%1$s · %2$d kbps</string>
+    <string name="hvs_exclusive">Enabling this turns off HD spatial audio</string>
     <string name="l2hc_inactive">Not the current audio output</string>
     <string name="l2hc_selectable">L2HC available, not in use</string>
     <string name="l2hc_not_offered">L2HC not offered on this connection</string>

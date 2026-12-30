@@ -204,6 +204,7 @@ object DeviceRoutePrefs {
         HuaweiDeviceRoute.HUAWEI_FREECLIP -> "freeclip"
         HuaweiDeviceRoute.HUAWEI_FREECLIP2 -> "freeclip2"
         HuaweiDeviceRoute.HUAWEI_FREEARC -> "freearc"
+        HuaweiDeviceRoute.HUAWEI_FREEBUDS_NEO -> "freebuds_neo"
         HuaweiDeviceRoute.HUAWEI_EYEWEAR -> "eyewear"
         HuaweiDeviceRoute.HUAWEI_EYEWEAR2 -> "eyewear2"
         HuaweiDeviceRoute.UNSUPPORTED -> "unsupported"
@@ -227,6 +228,7 @@ object DeviceRoutePrefs {
         "freeclip" -> HuaweiDeviceRoute.HUAWEI_FREECLIP
         "freeclip2" -> HuaweiDeviceRoute.HUAWEI_FREECLIP2
         "freearc" -> HuaweiDeviceRoute.HUAWEI_FREEARC
+        "freebuds_neo" -> HuaweiDeviceRoute.HUAWEI_FREEBUDS_NEO
         "eyewear" -> HuaweiDeviceRoute.HUAWEI_EYEWEAR
         "eyewear2" -> HuaweiDeviceRoute.HUAWEI_EYEWEAR2
         else -> null

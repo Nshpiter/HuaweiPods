@@ -2,12 +2,16 @@
 <resources>
     <string name="huawei_gesture_controls_title">Gesture controls</string>
     <string name="huawei_gesture_tap_section">Tap gestures</string>
-    <string name="huawei_gesture_swipe_section">Swipe gestures</string>
-    <string name="huawei_gesture_light_swipe_section">Swipe gestures</string>
-    <string name="huawei_gesture_hold_section">Press and hold</string>
-    <string name="huawei_gesture_pro3_long_press_section">Long press</string>
-    <string name="huawei_gesture_pro3_pinch_section">Pinch gestures</string>
-    <string name="huawei_gesture_smart_wear_section">Smart wear</string>
+    <string name="huawei_gesture_left_ear">Left</string>
+    <string name="huawei_gesture_right_ear">Right</string>
+    <string name="huawei_gesture_left_side">Left</string>
+    <string name="huawei_gesture_right_side">Right</string>
+    <string name="huawei_gesture_double">Double tap</string>
+    <string name="huawei_gesture_triple">Triple tap</string>
+    <string name="huawei_gesture_swipe">Swipe</string>
+    <string name="huawei_gesture_hold">Hold</string>
+    <string name="huawei_gesture_long_press">Long press</string>
+    <string name="huawei_gesture_shared">Both earbuds</string>
     <string name="huawei_gesture_wear_detection">Wear detection</string>
     <string name="huawei_gesture_left_double_tap">Left earbud double tap</string>
     <string name="huawei_gesture_right_double_tap">Right earbud double tap</string>
@@ -38,6 +42,5 @@
     <string name="huawei_gesture_pro3_media_previous">Triple pinch: previous track</string>
     <string name="huawei_gesture_pro3_swipe_volume">Swipe to adjust volume</string>
     <string name="huawei_gesture_send_failed">Could not send the gesture setting. Check the connection and try again.</string>
-    <string name="huawei_gesture_local_state_hint">The displayed state is the last setting successfully sent from HuaweiPods.</string>
-    <string name="huawei_gesture_readback_hint">The displayed state is synchronized with the settings confirmed by the earbuds.</string>
+    <string name="huawei_gesture_local_state_hint">Showing gestures saved on this phone.</string>
 </resources>

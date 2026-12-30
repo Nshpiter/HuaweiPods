@@ -2266,7 +2266,13 @@ object MiLinkServiceHook : HookContext() {
                 extra.putBoolean("isGlasses", true)
                 Log.d(TAG, "MiLink device classified as audio glasses route=$route")
             }
-        }.onFailure { Log.w(TAG, "hook MiLink audio glasses classification skipped", it) }
+        }.onFailure {
+            if (it is ClassNotFoundException) {
+                Log.d(TAG, "MiLink audio glasses classification unavailable: ${it.message}")
+            } else {
+                Log.w(TAG, "hook MiLink audio glasses classification skipped", it)
+            }
+        }
     }
 
     /** Query or set spatial audio through the owner-checked Bluetooth process bridge. */

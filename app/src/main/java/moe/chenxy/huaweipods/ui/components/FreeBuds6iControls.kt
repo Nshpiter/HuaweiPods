@@ -18,6 +18,8 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.alpha
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
 import androidx.lifecycle.compose.LifecycleResumeEffect
 import kotlinx.coroutines.delay
@@ -32,6 +34,7 @@ import moe.chenxy.huaweipods.pods.HuaweiSharedControlClient
 import moe.chenxy.huaweipods.pods.HuaweiSharedControlPolicy
 import moe.chenxy.huaweipods.pods.PlaybackStatus
 import moe.chenxy.huaweipods.pods.PhoneSpatialState
+import moe.chenxy.huaweipods.pods.hvsRoomBase
 import top.yukonga.miuix.kmp.basic.BasicComponent
 import top.yukonga.miuix.kmp.basic.Card
 import top.yukonga.miuix.kmp.basic.TextButton
@@ -146,7 +149,7 @@ internal fun PodConnectionControls(address: String, route: HuaweiDeviceRoute) {
 @Composable
 private fun PodConnectionControls(device: BluetoothDevice, route: HuaweiDeviceRoute) {
     val context = androidx.compose.ui.platform.LocalContext.current
-    val is6i = route == HuaweiDeviceRoute.HUAWEI_FREEBUDS6I
+    val connectionSettings = HuaweiSharedControlPolicy.supportsConnectionSettings(route)
     var playback by remember { mutableStateOf<PlaybackStatus?>(null) }
     var audioSerial by remember { mutableIntStateOf(0) }
     var readingAudio by remember { mutableStateOf(false) }
@@ -156,12 +159,11 @@ private fun PodConnectionControls(device: BluetoothDevice, route: HuaweiDeviceRo
     var generation by remember { mutableIntStateOf(0) }
     var active by remember { mutableStateOf(false) }
 
-    fun readPlayback(change: Boolean? = null) {
+    fun readPlayback(change: Boolean? = null, operation: String = HuaweiSharedControlPolicy.CODEC_READ) {
         if (change == null && readingAudio) return
         readingAudio = true
         val request = ++audioSerial
-        val op = if (change == null) HuaweiSharedControlPolicy.CODEC_READ else HuaweiSharedControlPolicy.PHONE_SPATIAL_SET
-        HuaweiSharedControlClient.request(context, device, route, op, enabled = change == true) { response ->
+        HuaweiSharedControlClient.request(context, device, route, operation, enabled = change == true) { response ->
             if (!active || request != audioSerial) return@request
             readingAudio = false
             if (change != null) writing = false
@@ -181,7 +183,7 @@ private fun PodConnectionControls(device: BluetoothDevice, route: HuaweiDeviceRo
     fun refresh() {
         val request = ++generation
         readPlayback()
-        if (!is6i) return
+        if (!connectionSettings) return
         HuaweiSharedControlClient.request(context, device, route, HuaweiSharedControlPolicy.QUALITY_READ) {
             if (request == generation) quality = it?.let(FreeBuds7Setting.HIGH_QUALITY::parse)
         }
@@ -191,7 +193,7 @@ private fun PodConnectionControls(device: BluetoothDevice, route: HuaweiDeviceRo
     }
 
     fun change(operation: String, enabled: Boolean) {
-        if (writing || !is6i) return
+        if (writing || !connectionSettings) return
         val request = ++generation
         audioSerial++
         readingAudio = false
@@ -227,8 +229,9 @@ private fun PodConnectionControls(device: BluetoothDevice, route: HuaweiDeviceRo
     }
     val field = playback?.spatial
     // 仅实验版可见时读取手机端编码状态，不轮询耳机。
-    LaunchedEffect(active, writing, field?.available, field?.enabled) {
-        if (!active || writing || !BuildConfig.L2HC_PILOT) return@LaunchedEffect
+    val occupied = playback?.codecSlotOccupied == true
+    LaunchedEffect(active, writing, field?.available, field?.enabled, field?.hvsScene, occupied) {
+        if (!active || writing || !BuildConfig.L2HC_PILOT || occupied) return@LaunchedEffect
         if (field == null) {
             // 蓝牙服务切换输出时可能暂时无响应，限次重试。
             repeat(2) {
@@ -237,7 +240,7 @@ private fun PodConnectionControls(device: BluetoothDevice, route: HuaweiDeviceRo
             }
             return@LaunchedEffect
         }
-        if (field.enabled && field.available && !field.processing) {
+        if ((field.enabled || field.hvsScene != 0) && field.available && !field.processing) {
             delay(350L)
             readPlayback()
         }
@@ -246,20 +249,21 @@ private fun PodConnectionControls(device: BluetoothDevice, route: HuaweiDeviceRo
             readPlayback()
         }
     }
-    fun changeField(enabled: Boolean) {
+    fun changePlayback(operation: String, enabled: Boolean) {
         if (!writing) {
             writing = true
-            readPlayback(enabled)
+            readPlayback(enabled, operation)
         }
     }
-    fun selectAudio(name: String?, kbps: Int?, complete: (Boolean) -> Unit) {
+    fun selectAudio(operation: String, name: String, value: Int, complete: (Boolean) -> Unit) {
         if (!active || writing) return complete(false)
         writing = true
         readingAudio = false
         val serial = ++audioSerial
-        val operation = if (name != null) HuaweiSharedControlPolicy.CODEC_SET else HuaweiSharedControlPolicy.BITRATE_SET
         HuaweiSharedControlClient.request(
-            context, device, route, operation, name = name.orEmpty(), bitrateKbps = kbps ?: -1,
+            context, device, route, operation, name = name,
+            bitrateKbps = if (operation == HuaweiSharedControlPolicy.BITRATE_SET) value else -1,
+            presetId = if (operation == HuaweiSharedControlPolicy.HVS_SET) value else -1,
         ) { bytes ->
             if (!active || serial != audioSerial) return@request
             writing = false
@@ -269,12 +273,16 @@ private fun PodConnectionControls(device: BluetoothDevice, route: HuaweiDeviceRo
         }
     }
     val codec = playback?.codec
-    if (!is6i) {
-        if (field != null) {
+    if (!connectionSettings) {
+        if (field != null || occupied) {
             Card(Modifier.fillMaxWidth().padding(horizontal = 12.dp)) {
                 Column {
-                    PhoneCodecPreferences(codec, field, writing, ::selectAudio)
-                    PhoneFieldPreference(field, writing, ::changeField)
+                    if (field != null) {
+                        PhoneCodecPreferences(route, codec, field, writing, ::selectAudio, ::changePlayback)
+                    } else {
+                        codec?.let { BasicComponent(title = stringResource(R.string.freebuds6i_codec), summary = it) }
+                        CodecSlotNotice()
+                    }
                 }
             }
         }
@@ -292,9 +300,9 @@ private fun PodConnectionControls(device: BluetoothDevice, route: HuaweiDeviceRo
     } else if (field == null) {
         codec?.let { BasicComponent(title = stringResource(R.string.freebuds6i_codec), summary = it) }
     }
+    if (occupied) CodecSlotNotice()
     if (field != null) {
-        PhoneCodecPreferences(codec, field, writing, ::selectAudio)
-        PhoneFieldPreference(field, writing, ::changeField)
+        PhoneCodecPreferences(route, codec, field, writing, ::selectAudio, ::changePlayback)
     }
     dual?.let {
         SwitchPreference(
@@ -307,15 +315,50 @@ private fun PodConnectionControls(device: BluetoothDevice, route: HuaweiDeviceRo
 }
 
 @Composable
+private fun CodecSlotNotice() {
+    BasicComponent(title = "L2HC", summary = stringResource(R.string.l2hc_slot_occupied))
+}
+
+@Composable
 private fun PhoneCodecPreferences(
+    route: HuaweiDeviceRoute,
     codec: String?,
     field: PhoneSpatialState,
     writing: Boolean,
-    select: (String?, Int?, (Boolean) -> Unit) -> Unit,
+    select: (String, String, Int, (Boolean) -> Unit) -> Unit,
+    change: (String, Boolean) -> Unit,
 ) {
-    if (!field.currentOutput) return
+    if (!field.currentOutput) {
+        BasicComponent(title = "L2HC", summary = stringResource(R.string.l2hc_inactive))
+        return
+    }
     val summary = codec ?: field.activeCodec
-    if (field.codecOptions.any { it != field.activeCodec }) {
+    val choices = field.codecOptions
+    val current = choices.indexOf(field.activeCodec)
+    if (current >= 0 && choices.size == 2) {
+        val context = LocalContext.current
+        var requested by remember { mutableStateOf<String?>(null) }
+        BasicComponent(
+            title = stringResource(R.string.phone_audio_codec),
+            summary = requested?.let { stringResource(R.string.phone_codec_switching, it) } ?: summary,
+        )
+        PodChoiceTabs(
+            tabs = choices,
+            selectedTabIndex = current,
+            onTabSelected = { index ->
+                if (!writing && requested == null && index != current) {
+                    val name = choices[index]
+                    requested = name
+                    select(HuaweiSharedControlPolicy.CODEC_SET, name, -1) { success ->
+                        requested = null
+                        if (!success) Toast.makeText(context, R.string.phone_codec_rejected, Toast.LENGTH_SHORT).show()
+                    }
+                }
+            },
+            modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp).padding(bottom = 12.dp)
+                .alpha(if (writing) 0.55f else 1f),
+        )
+    } else if (choices.any { it != field.activeCodec }) {
         FreeBuds7iChoicePreference(
             title = stringResource(R.string.phone_audio_codec),
             selected = field.activeCodec,
@@ -324,7 +367,7 @@ private fun PhoneCodecPreferences(
             summaryOverride = summary,
             enabled = !writing,
             errorRes = R.string.phone_codec_rejected,
-            onSelected = { value, complete -> select(value, null, complete) },
+            onSelected = { value, complete -> select(HuaweiSharedControlPolicy.CODEC_SET, value, -1, complete) },
         )
     } else if (field.selectable && field.codecOptions.isEmpty()) {
         // 旧版蓝牙进程可返回正在使用的编码，但没有切换接口。
@@ -334,6 +377,14 @@ private fun PhoneCodecPreferences(
     } else if (summary != null) {
         BasicComponent(title = stringResource(R.string.freebuds6i_codec), summary = summary)
     }
+    if (field.restoreL2hc != null && (field.available || field.restoreL2hc)) {
+        SwitchPreference(
+            title = stringResource(R.string.l2hc_restore),
+            checked = field.restoreL2hc,
+            enabled = !writing,
+            onCheckedChange = { change(HuaweiSharedControlPolicy.CODEC_RESTORE_SET, it) },
+        )
+    }
     if (field.available && field.bitrateOptions.size > 1) {
         FreeBuds7iChoicePreference(
             title = stringResource(R.string.l2hc_bitrate),
@@ -342,16 +393,32 @@ private fun PhoneCodecPreferences(
             label = { if (it == 0) stringResource(R.string.l2hc_adaptive) else "$it kbps" },
             enabled = !writing,
             errorRes = R.string.phone_bitrate_rejected,
-            onSelected = { value, complete -> select(null, value, complete) },
+            onSelected = { value, complete -> select(HuaweiSharedControlPolicy.BITRATE_SET, "", value, complete) },
         )
     }
+    if (field.available && route.hvsRoomBase != null) {
+        val scenes = androidx.compose.ui.res.stringArrayResource(R.array.hvs_scenes)
+        val selected = field.hvsScene.takeIf { it in scenes.indices }
+        FreeBuds7iChoicePreference(
+            title = stringResource(R.string.hvs_title),
+            selected = selected,
+            summaryOverride = if (selected != null && selected != 0 && field.processing)
+                stringResource(R.string.hvs_active, scenes[selected], field.bitrateKbps) else null,
+            values = scenes.indices.toList(),
+            label = { scenes[it] },
+            enabled = !writing,
+            errorRes = R.string.hvs_unavailable,
+            onSelected = { value, complete -> select(HuaweiSharedControlPolicy.HVS_SET, "", value, complete) },
+        )
+    }
+    PhoneFieldPreference(field, writing) { change(HuaweiSharedControlPolicy.PHONE_SPATIAL_SET, it) }
 }
 
 @Composable
 private fun PhoneFieldPreference(field: PhoneSpatialState, writing: Boolean, change: (Boolean) -> Unit) {
     val summary = when {
-        !field.currentOutput -> stringResource(R.string.l2hc_inactive)
         !field.available -> stringResource(if (field.selectable) R.string.l2hc_selectable else R.string.l2hc_not_offered)
+        field.hvsScene != 0 -> stringResource(R.string.hvs_exclusive)
         field.bitrateKbps <= 0 -> stringResource(R.string.phone_field_idle)
         field.processing -> stringResource(R.string.phone_field_active, field.bitrateKbps)
         else -> stringResource(R.string.phone_field_dry, field.bitrateKbps)

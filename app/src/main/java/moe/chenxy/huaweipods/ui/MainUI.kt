@@ -1127,6 +1127,7 @@ internal fun MainUI(
                         .background(backgroundColor),
                 ) {
                     SettingsPage(
+                        xposedService = xposedService,
                         modifier = Modifier
                             .fillMaxSize()
                             .overScrollVertical()

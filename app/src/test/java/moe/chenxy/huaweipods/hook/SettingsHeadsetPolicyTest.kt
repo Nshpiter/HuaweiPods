@@ -73,6 +73,7 @@ class SettingsHeadsetPolicyTest {
             HuaweiDeviceRoute.HUAWEI_FREEBUDS7 to expectedPolicy(true, true, true),
             HuaweiDeviceRoute.HUAWEI_FREECLIP to expectedPolicy(false, false, false),
             HuaweiDeviceRoute.HUAWEI_FREECLIP2 to expectedPolicy(false, false, true),
+            HuaweiDeviceRoute.HUAWEI_FREEBUDS_NEO to expectedPolicy(false, false, false),
             HuaweiDeviceRoute.HUAWEI_FREEARC to expectedPolicy(false, false, true),
             HuaweiDeviceRoute.HUAWEI_EYEWEAR to expectedPolicy(false, false, false),
             HuaweiDeviceRoute.HUAWEI_EYEWEAR2 to expectedPolicy(false, false, true),

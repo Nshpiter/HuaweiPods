@@ -8,6 +8,8 @@ internal object HuaweiDeviceInfoRoutePolicy {
         "000141" to HuaweiDeviceRoute.HUAWEI_FREEBUDS5,
         "000145" to HuaweiDeviceRoute.HUAWEI_FREEBUDS5I,
         "000169" to HuaweiDeviceRoute.HUAWEI_FREEBUDS_SE4_ANC,
+        // 智慧音频 2.0.7.321 的 Dolphin / ZAB4 产品配置。
+        "000175" to HuaweiDeviceRoute.HUAWEI_FREEBUDS_NEO,
         "000135" to HuaweiDeviceRoute.HUAWEI_FREEBUDS4E,
         "000153" to HuaweiDeviceRoute.HUAWEI_FREEBUDS6I,
         "000155" to HuaweiDeviceRoute.HUAWEI_FREEBUDS6,

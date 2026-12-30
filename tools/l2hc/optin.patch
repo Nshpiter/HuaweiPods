@@ -1,0 +1,41 @@
+--- a/core/src/main/cpp/stack.cpp
++++ b/core/src/main/cpp/stack.cpp
+@@ -7,2 +7,4 @@
+ #include <android/log.h>
++#include <atomic>
++#include <jni.h>
+ #include <dlfcn.h>
+@@ -647,8 +649,9 @@
++std::atomic<bool> opted_in{false};
+ void install() {
+-    static bool attempted;
+-    if (attempted) return;
++    static std::atomic<bool> attempted{false};
++    if (!opted_in.load() || !hook || attempted.load()) return;
+     Image image{};
+     dl_iterate_phdr(find_image, &image);
+     if (!image.found) return;
+-    attempted = true;
++    if (attempted.exchange(true)) return;
+     void* init_target = nullptr;
+@@ -800,3 +803,10 @@
+-    port::install();  // the image may already be loaded; otherwise library_loaded() installs it
+     return port::library_loaded;
+ }
++
++extern "C" JNIEXPORT jboolean JNICALL
++Java_io_github_wxxsfxyzm_codecinjector_core_PortRuntime_nativeOptIn(JNIEnv*, jclass) {
++    if (!port::hook || !port::target_process()) return JNI_FALSE;
++    port::opted_in.store(true);
++    port::install();
++    return JNI_TRUE;
++}
+--- a/codec-l2hc/src/main/java/io/github/wxxsfxyzm/codecinjector/l2hc/L2hcNative.java
++++ b/codec-l2hc/src/main/java/io/github/wxxsfxyzm/codecinjector/l2hc/L2hcNative.java
+@@ -5,3 +5,6 @@
+ final class L2hcNative {
+     static native boolean nativeSpatial(boolean enabled);
++    static native boolean nativePrepareHvs(String library, String assets);
++    static native boolean nativeHvs(int room);
++    static native int nativeHvsRoom();
+     private L2hcNative() {

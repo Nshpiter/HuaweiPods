@@ -23,13 +23,28 @@
     <string name="freebuds6i_quality_first">音质优先</string>
     <string name="freebuds6i_codec">当前蓝牙编码</string>
     <string name="phone_audio_codec">蓝牙音频编码</string>
+    <string name="phone_codec_switching">正在切换至 %1$s</string>
     <string name="phone_codec_restart">蓝牙服务仍在使用旧版模块，请重启手机</string>
     <string name="phone_codec_no_aac">当前使用 L2HC，本次连接未提供 AAC</string>
     <string name="l2hc_bitrate">L2HC 码率</string>
+    <string name="l2hc_restore">回连时恢复 L2HC</string>
+    <string name="l2hc_slot_occupied">系统或其他模块已占用此编码位置，HuaweiPods 未加载内置 L2HC</string>
     <string name="l2hc_adaptive">自适应</string>
     <string name="phone_codec_rejected">未确认编码切换，请暂停播放后重试</string>
     <string name="phone_bitrate_rejected">未确认码率切换，请检查当前蓝牙编码</string>
     <string name="phone_field_title">手机空间音效</string>
+    <string name="hvs_title">高清空间音频 · 固定</string>
+    <string-array name="hvs_scenes">
+        <item>关闭</item>
+        <item>原声</item>
+        <item>听书</item>
+        <item>影院</item>
+        <item>音乐厅</item>
+        <item>低功耗</item>
+    </string-array>
+    <string name="hvs_unavailable">HVS 未启用，请检查是否已安装原版 CodecInjector 1.0.7-L2HC-1 及当前 L2HC 输出</string>
+    <string name="hvs_active">%1$s · %2$d kbps</string>
+    <string name="hvs_exclusive">开启后将关闭高清空间音频</string>
     <string name="l2hc_inactive">当前音频未输出到此设备</string>
     <string name="l2hc_selectable">L2HC 可选，尚未启用</string>
     <string name="l2hc_not_offered">本次连接未提供 L2HC</string>

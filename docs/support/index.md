@@ -5,7 +5,7 @@ description: HuaweiPods 当前支持的耳机与功能。
 
 # 支持型号
 
-从 1.2.0 起项目改为统一 APK；当前已接入下列 21 个型号（含 FreeClip 2 典藏版）。FreeBuds Pro 2 从 1.9.3 起提供；FreeBuds 4 兼容适配从 1.9.2 起提供，待本机型实测。
+下列 22 个型号（含 FreeClip 2 典藏版）共用一个 APK。
 
 FreeBuds 6、FreeClip 2 典藏版、Android 14 / HyperOS 2 兼容及通知名称、常驻岛更新从 1.9.1 正式版起提供。
 
@@ -15,6 +15,7 @@ FreeClip 2 开关状态回读、miuix 控件调整及 FreeBuds 7i 空间音频�
 
 | 型号 | 电量 | 降噪与通透 | 其他控制 |
 | --- | --- | --- | --- |
+| HUAWEI FreeBuds Neo | 左 / 右 / 盒 | 暂未接入 | 识别型号 `000175`，匹配官方图片和动画；音质优先、双设备连接按回读显示，待实机验证 |
 | HUAWEI FreeBuds 3 | 左 / 右 / 盒 | 降噪 / 关闭、9 档空间方向 | 左右耳双击 |
 | HUAWEI FreeBuds 4 | 左 / 右 / 盒 | 降噪 / 关闭、轻度 / 均衡、状态回读 | 双击 / 按住、固定滑动音量、佩戴检测、3 种音效、独立官方图片；[兼容适配与待验证范围](../FREEBUDS4_COMPATIBILITY.md) |
 | HUAWEI FreeBuds 4E | 左 / 右 / 盒 | 降噪 / 关闭、轻度 / 均衡两档、状态回读 | 左右耳双击与按住、佩戴检测、轻滑音量说明、3 种官方音效 |

@@ -18,16 +18,19 @@
 
 HuaweiPods is an Xposed module for Xiaomi HyperOS. It integrates supported Huawei audio devices with the system headset popup, Super Island, Fusion Device Center, and Bluetooth detail page.
 
-One APK supports the 21 models below, including FreeClip 2 Collector Edition. See the model-specific notes for device verification of FreeBuds Pro 2 and FreeBuds 4.
+The 22 models below, including FreeClip 2 Collector Edition, use the same APK. Available features vary by model.
 
-Version 1.9.5 adds official connection animations and audio quality and dual-device settings for FreeBuds 6i. It also improves the Fusion Device Center sound menu and corrects ANC and transparency level mappings for FreeBuds 7i. See the [release notes](https://github.com/Nshpiter/HuaweiPods/releases/tag/27-1.9.5) (Chinese).
+Version 1.9.6 adds initial FreeBuds Neo support, connection locking for FreeClip 2, and wear-based pause and resume for FreeClip 2 and FreeBuds Pro 5. See the [release notes](https://github.com/Nshpiter/HuaweiPods/releases/tag/28-1.9.6) (Chinese).
 
-**Experimental L2HC** is built into 1.9.5. It adds AAC/L2HC switching, bitrate controls and a fixed sound field on the phone. It requires Xiaomi HyperOS 4, Android 17, ARM64 and 4 KB memory pages. Switching was tested on a Redmi K70 running a ported ROM with FreeBuds 6i. Disable standalone CodecInjector and reboot after updating, then select the Bluetooth audio codec on the earbud detail page.
+**Experimental L2HC** is off by default starting with 1.9.6. It requires Xiaomi HyperOS 4, Android 17, ARM64 and 4 KB memory pages. Disable the standalone CodecInjector module, enable L2HC in HuaweiPods settings (top right of About), then reboot. Basic L2HC needs no other APK.
+
+**Experimental HD spatial audio** provides a fixed HVS sound field during L2HC playback. It requires the [original CodecInjector 1.0.7-L2HC-1 APK](https://github.com/LostMyMind/CodecInjectorL2HC/releases/tag/1.0.7-L2HC-1) for its resources. Leave its LSPosed module disabled.
 
 ## Supported models
 
 | Model | Integrated capabilities |
 | --- | --- |
+| HUAWEI FreeBuds Neo | Model detection, battery, official images and connection animations. Quality priority and dual-device controls appear only after successful readback. Device verification pending. |
 | HUAWEI FreeBuds 3 | Battery, ANC on/off, nine-position spatial ANC dial, double-tap gestures, and system UI integration |
 | HUAWEI FreeBuds 4 | Preliminary compatibility: separate identity and official color images, battery, ANC/off with Light/Balanced levels, double-tap/hold, wear detection and three sound presets; based on official configuration and shared 4E protocols, pending device testing ([scope](docs/FREEBUDS4_COMPATIBILITY.md), Chinese) |
 | HUAWEI FreeBuds 4E | Battery, ANC/off with Light/Balanced levels and readback, left/right double-tap and press-and-hold, wear detection, fixed swipe-volume guidance, three official sound presets, and official color images |
